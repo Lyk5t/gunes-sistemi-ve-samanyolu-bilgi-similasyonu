@@ -2,7 +2,7 @@
 Yozgat Bozok Üniversitesi amblemi belirir ve "Samanyolu ve Güneş Sistemi Simülasyonu" başlığı yazılır.
 Ardından kamera uzaktan yaklaşarak ana ekran açılır. Herhangi bir tuşla atlanabilir.
 
-Amblem: program klasörüne bozok_logo.png (şeffaf arka planlı PNG önerilir) koyun. Dosya yoksa
+Amblem: program klasörüne bozok_logo.png (şeffaf arka planlı PNG önerilir) koyun. Dosya yoksa.
 geçici bir yer tutucu amblem çizilir.
 """
 import math
