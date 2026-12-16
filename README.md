@@ -1,4 +1,4 @@
-Güneş Sistemi ve Samanyolu Bilgi Simülasyonu
+Güneş Sistemi ve Samanyolu Bilgi Simülasyonu.
 
 Samanyolu Galaksisi’ndeki gezegenleri tanıtan, özelliklerini karşılaştırmanıza izin veren ve gezegenlerin Güneş etrafındaki hareketini 3B olarak gösteren bir masaüstü programıdır. Python ve Ursina ile yazılmıştır, tarayıcı gerektirmez.
 
