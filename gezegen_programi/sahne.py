@@ -2,6 +2,7 @@
 Yüzey haritaları dokular.py içinde üretilir."""
 import math
 import random
+import time
 
 from PIL import Image
 from ursina import Entity, Mesh, Shader, Sky, Texture, Vec3, destroy
@@ -21,6 +22,7 @@ GOLGELEME = True         # Güneş ışığı (gündüz/gece). False: düz renkl
 GELISMIS = True          # kabartma, okyanus parlaması, şehir ışıkları, bulut katmanı, halka gölgesi
 ATMOSFER_PARLAMA = True  # gezegen kenarında dışa taşan atmosfer ışıması
 UZAY_ARKAPLANI = True    # Samanyolu arka planı
+GUNES_GOLGELENDIRICI = True  # Güneş: hareketli yüzey, lekeler, kenar kararması (GPU)
 
 # Canlı veri satırları: (başlık, sözlük anahtarı, birim, en küçük sapma, grafik rengi)
 CANLI = [
@@ -66,8 +68,9 @@ out vec3 wn;
 out vec3 wp;
 out vec3 vn;
 out vec3 vv;
+out vec3 op;
 """
-# Küre için ortak köşe gölgelendirici (atmosfer, bulut)
+# Küre için ortak köşe gölgelendirici (atmosfer, bulut, Güneş)
 VS_KURE = GIRIS + """
 void main() {
     vec3 n = normalize(p3d_Vertex.xyz);
@@ -77,6 +80,7 @@ void main() {
     wn = mat3(p3d_ModelMatrix) * n;
     vn = mat3(p3d_ModelViewMatrix) * n;
     vv = (p3d_ModelViewMatrix * p3d_Vertex).xyz;
+    op = n;
 }"""
 
 # Gelişmiş gezegen: kabartma için teğet çerçevesi de üretir
@@ -98,7 +102,36 @@ void main() {
     wb = m * b;
     vn = mat3(p3d_ModelViewMatrix) * n;
     vv = (p3d_ModelViewMatrix * p3d_Vertex).xyz;
+    op = n;
 }"""
+
+GURULTU_3D = """
+float hsh3(vec3 p) {
+    p = fract(p * 0.3183099 + vec3(0.71, 0.113, 0.419));
+    p *= 17.0;
+    return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+}
+float vnoise3(vec3 x) {
+    vec3 i = floor(x);
+    vec3 f = fract(x);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = mix(mix(hsh3(i), hsh3(i + vec3(1.0, 0.0, 0.0)), f.x),
+                  mix(hsh3(i + vec3(0.0, 1.0, 0.0)), hsh3(i + vec3(1.0, 1.0, 0.0)), f.x), f.y);
+    float b = mix(mix(hsh3(i + vec3(0.0, 0.0, 1.0)), hsh3(i + vec3(1.0, 0.0, 1.0)), f.x),
+                  mix(hsh3(i + vec3(0.0, 1.0, 1.0)), hsh3(i + vec3(1.0, 1.0, 1.0)), f.x), f.y);
+    return mix(a, b, f.z);
+}
+float fbm3(vec3 p) {
+    float a = 0.5;
+    float s = 0.0;
+    for (int i = 0; i < 4; i++) {
+        s += a * vnoise3(p);
+        p = p * 2.03 + vec3(1.7, 9.2, 3.1);
+        a *= 0.5;
+    }
+    return s;
+}
+"""
 
 FS_GEZEGEN = """#version 140
 uniform sampler2D p3d_Texture0;
@@ -226,9 +259,35 @@ void main() {
     fragColor = vec4(pow(vec3(1.0) - exp(-lin * 1.35), vec3(1.0 / 2.2)), t.a);
 }"""
 
+FS_GUNES = """#version 140
+uniform sampler2D p3d_Texture0;
+uniform float zaman;
+in vec2 uv;
+in vec3 vn;
+in vec3 vv;
+in vec3 op;
+out vec4 fragColor;
+""" + GURULTU_3D + """
+void main() {
+    vec3 p = op * 6.0;
+    float g1 = fbm3(p * 2.0 + vec3(0.0, 0.0, zaman * 0.06));
+    float g2 = fbm3(p * 5.0 - vec3(zaman * 0.08, 0.0, 0.0));
+    float gran = g1 * 0.65 + g2 * 0.35;
+    vec3 doku = texture(p3d_Texture0, uv).rgb;
+    float mu = max(dot(normalize(vn), normalize(-vv)), 0.0);
+    float kenar = 0.32 + 0.68 * pow(mu, 0.55);
+    vec3 soguk = vec3(0.85, 0.22, 0.02);
+    vec3 sicak = vec3(1.0, 0.94, 0.64);
+    vec3 c = mix(soguk, sicak, smoothstep(0.30, 0.75, gran));
+    c = mix(c, doku, 0.30);
+    float leke = smoothstep(0.64, 0.72, fbm3(op * 2.5 + vec3(3.7)));
+    c *= 1.0 - 0.55 * leke;
+    fragColor = vec4(c * kenar * 1.42, 1.0);
+}"""
+
 KAYNAK = {
     "gezegen": (VS_GEZEGEN, FS_GEZEGEN), "basit": (VS_KURE, FS_BASIT), "atm": (VS_KURE, FS_ATM),
-    "bulut": (VS_KURE, FS_BULUT), "halka": (VS_HALKA, FS_HALKA),
+    "bulut": (VS_KURE, FS_BULUT), "halka": (VS_HALKA, FS_HALKA), "gunes": (VS_KURE, FS_GUNES),
 }
 _golgeler = {}
 
@@ -255,6 +314,9 @@ def dogrusal(h):
 
 def tex(img):
     """Mipmap + anizotropik süzme: uzaktan titreme olmaz, eğik bakışta keskin kalır."""
+    # Ursina RGB PIL görüntülerini RGBA dokuya aktarırken alpha=0 bırakabildiği için RGBA'ya çevrilir.
+    if hasattr(img, "mode") and img.mode != "RGBA":
+        img = img.convert("RGBA")
     t = Texture(img)
     try:
         t.filtering = "mipmap"
@@ -314,14 +376,33 @@ def halka_mesh(ic, dis, n=120):
 # =====================================================================
 #  SAHNE: Güneş ve Samanyolu arka planı
 # =====================================================================
+class Gunes(Entity):
+    """Güneş küresi: GPU'da hareketli granülasyon, lekeler ve kenar kararması."""
+
+    def __init__(self, doku):
+        kw = {"shader": golge("gunes")} if GUNES_GOLGELENDIRICI else {}
+        super().__init__(model="sphere", texture=doku, scale=7, **kw)
+        self.sh = bool(kw)
+        if self.sh:
+            girdi(self, "zaman", 0.0)
+
+    def update(self):
+        if self.sh:
+            girdi(self, "zaman", time.time() % 5000.0)
+
+
+UZAY_SKY = None
+
+
 def sahne_kur():
+    global UZAY_SKY
     R = random.Random(11)
-    Entity(model="sphere", texture=tex(dokular.gunes(R)), scale=7)
+    Gunes(tex(dokular.gunes(R)))
     for olcek, a in ((16, .85), (34, .32)):
         Entity(model="quad", texture=Texture(dokular.parilti((255, 190, 90))), scale=olcek,
                billboard=True, color=Color(1, 1, 1, a))
     if UZAY_ARKAPLANI:
-        Sky(texture=tex(dokular.uzay(R)), scale=1500)
+        UZAY_SKY = Sky(texture=tex(dokular.uzay(R)), scale=1500)
 
 
 # =====================================================================

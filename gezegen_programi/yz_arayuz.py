@@ -20,13 +20,13 @@ from arayuz import Dugme, Yazi
 SATIR_GENISLIK = 62      # bir satıra sığan karakter sayısı
 SATIR_SAYISI = 17        # panelde aynı anda görünen satır sayısı
 
-PANEL = Color(.06, .07, .18, .94)
-YAZI = Color(.93, .92, 1, 1)
-SOLUK = Color(.68, .67, .82, 1)
-CAMGOBEGI = Color(.4, .85, 1, 1)
-SEKME_PASIF = Color(.22, .24, .48, 1)
-SEKME_AKTIF = Color(.2, .6, .85, 1)
-BUTON = Color(.25, .27, .5, 1)
+PANEL = Color(.035, .048, .090, .94)
+YAZI = Color(.92, .95, 1, 1)
+SOLUK = Color(.62, .70, .82, 1)
+CAMGOBEGI = Color(.22, .74, .96, 1)
+SEKME_PASIF = Color(.09, .12, .20, .95)
+SEKME_AKTIF = Color(.16, .48, .66, .98)
+BUTON = Color(.11, .15, .24, .95)
 
 SEKMELER = ["Asistan", "Oluşturucu", "Analiz", "Görevler", "Senaryo"]
 ORNEK_GEZEGENLER = [
@@ -85,8 +85,8 @@ class YapayZekaPaneli(Entity):
 
         ar = window.aspect_ratio
         # ---- üst çubuktaki açma düğmesi
-        self.ac_btn = Dugme(parent=camera.ui, text="Yapay Zekâ", position=(ar / 2 - .47, .465), scale=(.13, .04),
-                            color=Color(.15, .62, .55, 1), on_click=self.degistir)
+        self.ac_btn = Dugme(parent=camera.ui, text="Yapay Zekâ", position=(ar / 2 - .47, .466), scale=(.112, .040),
+                            text_size=0.86, color=Color(.12, .44, .46, .95), on_click=self.degistir)
 
         # ---- panel
         p = self.panel = Entity(parent=camera.ui, enabled=False, position=(-.12, 0, -2))

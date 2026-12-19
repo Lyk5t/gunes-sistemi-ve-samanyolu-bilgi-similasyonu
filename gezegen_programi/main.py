@@ -7,14 +7,17 @@ Kurulum:    pip install ursina        (Windows'ta calistir.bat bunu kendisi yapa
 Kamera (Universe Sandbox tarzı): sol sürükle = döndür, sağ/orta sürükle = kaydır, tekerlek = yakınlaş,
 gezegene tıkla = seç, çift tıkla = odaklan, sağ tık = menü, R = görünümü sıfırla, WASD/QE/oklar = klavye.
 """
+import ctypes
 import json
 import math
 import os
+import sys
 import time
 import random
+import textwrap
 
 from PIL import Image, ImageDraw
-from ursina import (Button, Entity, Mesh, Texture, Text, Ursina, Vec3, application, camera, destroy,
+from ursina import (Button, Entity, Mesh, Texture, Text, Ursina, Vec2, Vec3, application, camera, destroy,
                     held_keys, mouse, window, scene)
 from ursina.color import Color
 from ursina.prefabs.input_field import InputField
@@ -24,9 +27,93 @@ import dokular
 import gezegenler
 import ses
 from acilis import Acilis
-from arayuz import YAZI_OLCEK, Dugme, Kaydirici, Yazi, dongu_dugme
+from arayuz import (TEMA_ALTIN, TEMA_DUGME, TEMA_KAPSUL, TEMA_KART, TEMA_KENAR, TEMA_METIN, TEMA_PANEL,
+                    TEMA_SOLUK, TEMA_TEHLIKE, TEMA_VURGU, TEMA_YESIL, YAZI_OLCEK, Dugme,
+                    Kaydirici, Yazi, dongu_dugme, genel_yazi_olcegi_uygula, panel_cerceve, yuzen_kart)
+import sahne
 from sahne import CANLI, Gezegen3B, hx, sahne_kur
+from yuzey_motoru import GercekciYuzey, bolge_algila, gezegen_bolgeleri
 from yz_arayuz import YapayZekaPaneli
+
+AYARLAR_DOSYA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ayarlar.json")
+
+
+def windows_dpi_ayarla():
+    """Windows %125/%150 DPI ölçeklemesinde pencere taşmasını önler."""
+    if sys.platform != "win32":
+        return
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except Exception:
+        try:
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
+
+
+def ekran_cozunurlugu():
+    """Monitörün gerçek (fiziksel) piksel çözünürlüğünü döndürür."""
+    if sys.platform == "win32":
+        try:
+            u32 = ctypes.windll.user32
+            w, h = int(u32.GetSystemMetrics(0)), int(u32.GetSystemMetrics(1))
+            if w >= 640 and h >= 480:
+                return w, h
+        except Exception:
+            pass
+    return 1366, 768
+
+
+def ayarlari_yukle():
+    varsayilan = {
+        "genel_yazi": 1.0,
+        "ust_menu_yazi": 1.0,
+        "kamera_hassasiyet": 1.0,
+        "tam_ekran": True,
+    }
+    try:
+        with open(AYARLAR_DOSYA, encoding="utf-8") as f:
+            veri = json.load(f)
+            if isinstance(veri, dict):
+                varsayilan.update(veri)
+    except (OSError, ValueError):
+        pass
+    return varsayilan
+
+
+def ayarlari_kaydet(veri):
+    try:
+        with open(AYARLAR_DOSYA, "w", encoding="utf-8") as f:
+            json.dump(veri, f, ensure_ascii=False, indent=2)
+    except OSError:
+        pass
+
+
+def ekran_modu_uygula(tam_ekran):
+    """Kenarlıksız tam ekran veya ekranın %88'ine oturan ortalanmış pencere modu."""
+    mw, mh = ekran_cozunurlugu()
+    try:
+        if tam_ekran:
+            window.fullscreen = False
+            window.borderless = True
+            window.size = Vec2(mw, mh)
+            window.position = Vec2(0, 0)
+        else:
+            pw, ph = int(mw * 0.88), int(mh * 0.86)
+            window.fullscreen = False
+            window.borderless = False
+            window.size = Vec2(pw, ph)
+            window.position = Vec2((mw - pw) // 2, max(24, (mh - ph) // 2))
+    except Exception:
+        pass
+
+
+def metni_sar(metin, genislik=36):
+    """Metni kelime bölmeden sarar; sağ bilgi panelinde taşmayı kesin olarak önler."""
+    satirlar = []
+    for paragraf in (metin or "").split("\n"):
+        satirlar.extend(textwrap.wrap(paragraf, genislik) or [""])
+    return "\n".join(satirlar)
 
 
 def lerp(a, b, t):
@@ -68,9 +155,9 @@ GAZ_RENK = {"Azot": "#6fa8ff", "Oksijen": "#ff6b7a", "Argon": "#c0a3ff", "Hidroj
             "Helyum": "#ffe27a", "Metan": "#5af0a0", "Karbondioksit": "#ff9d5c",
             "Sodyum": "#ffc04d", "Neon": "#ff8ad8", "Su buharı": "#9fd8ff", "Diğer": "#8d8bb0"}
 PALET = ["#ff7ac8", "#7ad8ff", "#ffd36b", "#8cf29b", "#b79bff", "#ff9a6b"]
-PANEL = Color(.06, .07, .18, .88)
-YAZI = Color(.93, .92, 1, 1)
-SOLUK = Color(.68, .67, .82, 1)
+PANEL = TEMA_PANEL
+YAZI = TEMA_METIN
+SOLUK = TEMA_SOLUK
 
 # --- kamera ayarları ---
 DONDUR_HIZ = 200.0     # derece / ekran birimi (ayarlardaki 'Kamera Hassasiyeti' ile çarpılır)
@@ -203,8 +290,26 @@ class Uygulama(Entity):
         self.hedef_yuzey_gezegen = None
         self.gecis_bas_pos = Vec3(0, 0, 0)
 
-        self.yuzey_merkez = Vec3(0, -2000, 0)
+        # Kaydedilmiş kullanıcı ayarlarını yükle
+        self.ayar = ayarlari_yukle()
+        genel_yazi_olcegi_uygula(self.ayar["genel_yazi"])
+        self.kamera_hassasiyet = float(self.ayar["kamera_hassasiyet"])
+        self.ust_menu_yazi_olcegi = float(self.ayar["ust_menu_yazi"])
+        self.tam_ekran_mod = bool(self.ayar["tam_ekran"])
+        self.secili_bolge = "Otomatik"
+        self.algilanan_bolge = None
+        self.algilanan_hit_rgb = None
+        self.secili_zaman = "Gündüz"
+        self.mevcut_bolgeler = []
+        self.birinci_sahis = False
+        self.ucus_modu = False
+        self.bildirim_t = 0.0
+
+        self.yuzey_merkez = Vec3(0, -5000, 0)
         self.yuzey_kok = None
+        self.yuzey_motor = None
+        self.son_aspect = None
+        self.panel_acik = True
         self.astronot = None
         self.sol_kol = None
         self.sag_kol = None
@@ -231,43 +336,58 @@ class Uygulama(Entity):
         self.gecis_perde = Entity(parent=camera.ui, model="quad", scale=(4, 2),
                                   color=Color(0, 0, 0, 0), z=-5, enabled=False)
 
-        # Sağ Tık Menüsü
+        # Sağ Tık Menüsü (hibrit bölge + gündüz/gece seçicili modern koyu cam kart)
         self.sag_tik_gezegen = None
         self.sag_tik_menu = Entity(parent=camera.ui, enabled=False, z=-3)
-        Entity(parent=self.sag_tik_menu, model="quad", color=PANEL, scale=(.40, .42), position=(0, 0, 1), collider="box")
-        Entity(parent=self.sag_tik_menu, model="quad", color=Color(1, .37, .63, 1), scale=(.40, .006), position=(0, .207, .5))
-        self.st_baslik = Yazi(parent=self.sag_tik_menu, text="Gezegen", position=(-.18, .190), scale=0.95, color=Color(1, .83, .42, 1))
-        Dugme(parent=self.sag_tik_menu, text="Gezegende Gez", position=(0, .125), scale=(.36, .04),
-              color=Color(1, .37, .63, 1), on_click=self.yuzey_modunu_baslat)
+        panel_cerceve(self.sag_tik_menu, .44, .56, baslik=None, vurgu=TEMA_VURGU,
+                      kapat=lambda: setattr(self.sag_tik_menu, "enabled", False), z=1)
+        self.st_baslik = Yazi(parent=self.sag_tik_menu, text="Gezegen", position=(-.195, .252), scale=1.02, color=TEMA_ALTIN)
+        self.st_konum = Yazi(parent=self.sag_tik_menu, text="Bölge algılandı", position=(-.195, .212), scale=0.72, color=SOLUK)
+        self.btn_bolge = Dugme(parent=self.sag_tik_menu, text="Bölge: Otomatik", position=(0, .165), scale=(.39, .036),
+                               text_size=0.84, color=TEMA_KART, on_click=self.bolge_degistir)
+        self.btn_zaman_dilimi = Dugme(parent=self.sag_tik_menu, text="Işık: Gündüz", position=(0, .122), scale=(.39, .034),
+                                      text_size=0.84, color=TEMA_KART, on_click=self.zaman_dilimi_degistir)
+        Dugme(parent=self.sag_tik_menu, text="Gezegende Gez (İn)", position=(0, .072), scale=(.39, .042),
+              text_size=0.92, color=Color(.14, .48, .66, .96), on_click=self.yuzey_modunu_baslat)
 
-        # Dünya Uyarı Penceresi
-        self.dunya_uyari = Entity(parent=camera.ui, enabled=False, z=-4)
-        Entity(parent=self.dunya_uyari, model="quad", color=PANEL, scale=(.56, .26), position=(0, 0, 1))
-        Entity(parent=self.dunya_uyari, model="quad", color=Color(1, .83, .42, 1), scale=(.56, .008), position=(0, .126, .5))
-        Yazi(parent=self.dunya_uyari, text="SİMÜLASYON UYARISI", origin=(0, 0), position=(0, .08), scale=1.2, color=Color(1, .83, .42, 1))
-        Yazi(parent=self.dunya_uyari, text="Zaten Dünya'dasın!\nGezinti yapmak istiyorsan evden çık gez :)",
-             origin=(0, 0), position=(0, .01), scale=1.0, color=YAZI)
-        Dugme(parent=self.dunya_uyari, text="Tamam, Haklısın", position=(0, -.08), scale=(.22, .045),
-              color=Color(.25, .6, .4, 1), on_click=lambda: setattr(self.dunya_uyari, 'enabled', False))
-
-        # Yüzey HUD Paneli (Sol üst köşe)
-        sol_ust_x = -window.aspect_ratio / 2 + 0.24
+        # Yüzey HUD Paneli (modern yüzen sol üst kart)
         self.yuzey_hud = Entity(parent=camera.ui, enabled=False, z=-2)
-        Entity(parent=self.yuzey_hud, model="quad", color=PANEL, scale=(.44, .48), position=(sol_ust_x, .21, 1))
-        Entity(parent=self.yuzey_hud, model="quad", color=Color(1, .83, .42, 1), scale=(.44, .008), position=(sol_ust_x, .446, .5))
-        self.yh_baslik = Yazi(parent=self.yuzey_hud, text="YÜZEY KEŞİF MODU", position=(sol_ust_x - .20, .42), scale=1.05, color=Color(1, .83, .42, 1))
-        self.yh_bilgi = Yazi(parent=self.yuzey_hud, text=" ", position=(sol_ust_x - .20, .37), scale=0.78, color=YAZI)
-        self.yh_bilgi.wordwrap = 42
-        self.yh_envanter = Yazi(parent=self.yuzey_hud, text=" ", position=(sol_ust_x - .20, .17), scale=0.82, color=Color(.5, .95, .65, 1))
-        self.yh_ipucu = Yazi(parent=self.yuzey_hud, text=" ", origin=(0, 0), position=(0, -.38), scale=1.15, color=Color(1, .9, .4, 1))
+        self.yh_kart = Entity(parent=self.yuzey_hud, position=(-window.aspect_ratio / 2 + .24, .22, 0))
+        panel_cerceve(self.yh_kart, .44, .50, baslik=None, vurgu=TEMA_VURGU, z=1)
+        self.yh_baslik = Yazi(parent=self.yh_kart, text="YÜZEY KEŞİF MODU", position=(-.20, .224), scale=.92, color=TEMA_ALTIN)
+        self.yh_bilgi = Yazi(parent=self.yh_kart, text=" ", position=(-.20, .178), scale=0.74, color=YAZI)
+        self.yh_envanter = Yazi(parent=self.yh_kart, text=" ", position=(-.20, -.005), scale=0.76, color=TEMA_YESIL)
+        self.yh_ipucu = Yazi(parent=self.yuzey_hud, text=" ", origin=(0, 0), position=(0, -.435), scale=0.92, color=TEMA_ALTIN)
+
+        # Platform Kontrol Paneli Kartı (konsola yaklaşınca veya uçuş modunda görünür)
+        self.konsol_panel = Entity(parent=self.yuzey_hud, position=(0, -.335, 0), enabled=False)
+        yuzen_kart(self.konsol_panel, .64, .115, vurgu=TEMA_VURGU, z=0.95)
+        self.kp_baslik = Yazi(parent=self.konsol_panel, text="PLATFORM KONTROL PANELİ", origin=(0, 0),
+                              position=(0, .034), scale=0.86, color=TEMA_VURGU)
+        self.kp_metin = Yazi(parent=self.konsol_panel, text="[E] Platformu Uçur (Uzay Gemisi Modu)", origin=(0, 0),
+                             position=(0, .002), scale=0.76, color=YAZI)
+        self.kp_btn_uc = Dugme(parent=self.konsol_panel, text="Uçuşu Başlat (E)", position=(-.155, -.032),
+                               scale=(.28, .032), text_size=0.80, color=Color(.14, .48, .66, .95),
+                               on_click=self.platform_ucus_degistir)
+        self.kp_btn_in = Dugme(parent=self.konsol_panel, text="Yüzeye İn (Q)", position=(.155, -.032),
+                               scale=(.28, .032), text_size=0.80, color=Color(.16, .48, .36, .95),
+                               on_click=self.platform_yuzeye_in)
+
+        # Gaz devi / uçuş bildirim bandı (üst orta)
+        self.yuzey_uyari_kart = Entity(parent=self.yuzey_hud, position=(0, .405, 0), enabled=False)
+        yuzen_kart(self.yuzey_uyari_kart, .82, .062, vurgu=TEMA_ALTIN, z=0.95)
+        self.yuzey_uyari_yazi = Yazi(parent=self.yuzey_uyari_kart, text=" ", origin=(0, 0),
+                                     position=(0, 0), scale=0.84, color=TEMA_ALTIN)
 
         # Yüzey Etkileşim Düğmeleri
-        Dugme(parent=self.yuzey_hud, text="Türk Bayrağı Dik (F)", position=(sol_ust_x - .105, .055), scale=(.20, .038),
-              color=Color(.85, .12, .18, 1), on_click=self.bayrak_dik)
-        Dugme(parent=self.yuzey_hud, text="Numune Topla (E)", position=(sol_ust_x + .105, .055), scale=(.20, .038),
-              color=Color(.2, .6, .45, 1), on_click=self.numune_topla)
-        Dugme(parent=self.yuzey_hud, text="Yörüngeye Dön (ESC)", position=(sol_ust_x, .002), scale=(.41, .038),
-              color=Color(.3, .35, .6, 1), on_click=self.yuzey_modundan_cik)
+        Dugme(parent=self.yh_kart, text="Türk Bayrağı (F)", position=(-.102, -.102), scale=(.195, .035),
+              text_size=0.82, color=Color(.65, .16, .20, .95), on_click=self.bayrak_dik)
+        Dugme(parent=self.yh_kart, text="Numune Topla (E)", position=(.102, -.102), scale=(.195, .035),
+              text_size=0.82, color=Color(.14, .46, .34, .95), on_click=self.numune_topla)
+        self.btn_kamera_mod = Dugme(parent=self.yh_kart, text="Kamera: 3. Şahıs (V)", position=(0, -.150), scale=(.40, .035),
+                                    text_size=0.84, color=Color(.16, .34, .52, .95), on_click=self.kamera_modu_degistir)
+        Dugme(parent=self.yh_kart, text="Yörüngeye Dön (ESC)", position=(0, -.198), scale=(.40, .036),
+              text_size=0.86, color=TEMA_KART, on_click=self.yuzey_modundan_cik)
 
         # --- TEHDİT VE SAVUNMA SİSTEMİ ---
         self.dunya_ref = next((g for g in self.gezegenler if g.v["ad"] == "Dünya"), None)
@@ -304,7 +424,7 @@ class Uygulama(Entity):
         self.alt_cubuk_kur()
         self.donus_kur()
         self.yz = YapayZekaPaneli(self)      # yapay zekâ paneli (yz_arayuz.py)
-
+        self.arayuz_yerlestir()
         self.sec(None)
 
     def patlama_sesi_cal(self):
@@ -358,85 +478,149 @@ class Uygulama(Entity):
     def dmax(self):
         return max(g.d for g in self.gezegenler)
 
-    # ================= arayüz kurulumu =================
+    # ================= arayüz kurulumu (Universe Sandbox 2 tarzı yüzen HUD) =================
     def panel_kur(self):
         self.sag_panel_grup = Entity(parent=camera.ui)
         ui = self.sag_panel_grup
-        sag_x = window.aspect_ratio / 2
-        panel_w = 0.55
-        panel_merkez_x = sag_x - (panel_w / 2)
-        self.PX = sag_x - panel_w + 0.03
+        self.panel_w = 0.46
+        self.PX = -self.panel_w / 2 + 0.024
 
-        Entity(parent=ui, model="quad", color=PANEL, scale=(panel_w, 1.2), position=(panel_merkez_x, 0, 1))
-        self.p_serit = Entity(parent=ui, model="quad", color=Color(1, .8, .4, 1), scale=(panel_w, .008),
-                              position=(panel_merkez_x, .46, .5))
+        self.p_bg = yuzen_kart(ui, self.panel_w, .79, vurgu=None, z=1, collider="box")
+        self.p_serit = Entity(parent=ui, model="quad", color=TEMA_VURGU, scale=(self.panel_w, .0045),
+                              position=(0, .393, .5))
 
-        self.p_ad = Yazi(parent=ui, text=" ", position=(self.PX, .425), scale=1.9)
-        self.p_bilgi = Yazi(parent=ui, text=" ", position=(self.PX, .35), scale=0.85, color=SOLUK)
-        self.p_bilgi.wordwrap = 45
-
-        self.p_stat = Yazi(parent=ui, text=" ", position=(self.PX, .15), scale=0.85, color=YAZI)
-        self.p_stat.wordwrap = 45
-
-        self.p_atm = Yazi(parent=ui, text="ATMOSFER BİLEŞİMİ", position=(self.PX, .02), scale=.8)
+        self.p_ad = Yazi(parent=ui, text=" ", position=(self.PX, .370), scale=1.45)
+        self.p_bilgi = Yazi(parent=ui, text=" ", position=(self.PX, .312), scale=0.76, color=SOLUK)
+        self.p_stat = Yazi(parent=ui, text=" ", position=(self.PX, .135), scale=0.78, color=YAZI)
+        self.p_atm = Yazi(parent=ui, text="ATMOSFER BİLEŞİMİ", position=(self.PX, .005), scale=.74)
 
         self.canli_grup = Entity(parent=ui)
         self.p_canli_baslik = Yazi(parent=self.canli_grup, text="CANLI ATMOSFER VERİSİ (simüle)",
-                                   position=(self.PX, -.04), scale=.8)
+                                   position=(self.PX, -.115), scale=.72, color=SOLUK)
         self.satirlar = []
         for i, (ad, _, birim, _, renk) in enumerate(CANLI):
-            y = -.09 - i * .10
-            t = Yazi(parent=self.canli_grup, text=" ", position=(self.PX, y), scale=.85, color=hx(renk, 1, 1.2))
+            y = -.158 - i * .085
+            t = Yazi(parent=self.canli_grup, text=" ", position=(self.PX, y), scale=.76, color=hx(renk, 1, 1.15))
             e = Entity(parent=self.canli_grup, color=hx(renk))
             self.satirlar.append((t, e, y))
+
+    def panel_degistir(self):
+        self.panel_acik = not self.panel_acik
+        if not self.yuzey_modu and not self.gecis_aktif:
+            self.sag_panel_grup.enabled = self.panel_acik
+        self.btn_panel.text = "Bilgi" if not self.panel_acik else "Gizle"
 
     def alt_cubuk_kur(self):
         self.alt_cubuk_grup = Entity(parent=camera.ui)
         ui = self.alt_cubuk_grup
-        sol_x = -window.aspect_ratio / 2 + 0.05
 
-        self.btn_oynat = Dugme(parent=ui, text="Duraklat", position=(sol_x + .05, -.465), scale=(.13, .04),
-                               color=Color(1, .55, .25, 1), on_click=self.oynat_durdur)
-        Dugme(parent=ui, text="-", position=(sol_x + .16, -.465), scale=(.04, .04), color=Color(.25, .27, .5, 1),
-              on_click=lambda: self.hiz_degis(-1))
-        self.hiz_yazi = Yazi(parent=ui, text="1x", position=(sol_x + .20, -.452), scale=.9)
-        Dugme(parent=ui, text="+", position=(sol_x + .26, -.465), scale=(.04, .04), color=Color(.25, .27, .5, 1),
-              on_click=lambda: self.hiz_degis(1))
+        # Alt-merkez yüzen zaman / hız kapsülü (Universe Sandbox 2 tarzı)
+        self.zaman_kapsul = Entity(parent=ui, position=(0, -.448, 0))
+        yuzen_kart(self.zaman_kapsul, .285, .054, vurgu=TEMA_VURGU, z=0.95)
+        self.btn_oynat = Dugme(parent=self.zaman_kapsul, text="Duraklat", position=(-.076, 0), scale=(.110, .036),
+                               text_size=0.88, color=Color(.15, .48, .66, .95), on_click=self.oynat_durdur)
+        self.btn_yavas = Dugme(parent=self.zaman_kapsul, text="-", position=(.005, 0), scale=(.034, .036),
+                               text_size=0.95, color=TEMA_KART, on_click=lambda: self.hiz_degis(-1))
+        self.hiz_yazi = Yazi(parent=self.zaman_kapsul, text="1x", origin=(0, 0), position=(.054, 0), scale=.88, color=TEMA_ALTIN)
+        self.btn_hizli = Dugme(parent=self.zaman_kapsul, text="+", position=(.104, 0), scale=(.034, .036),
+                               text_size=0.95, color=TEMA_KART, on_click=lambda: self.hiz_degis(1))
 
-        Dugme(parent=ui, text="+ Yeni Gezegen", position=(sol_x + .40, -.465), scale=(.18, .04),
-              color=Color(1, .37, .63, 1), on_click=self.form_ac)
+        # Alt-sol yüzen araç kapsülü
+        self.sol_kapsul = Entity(parent=ui, position=(-.65, -.448, 0))
+        yuzen_kart(self.sol_kapsul, .180, .054, vurgu=TEMA_YESIL, z=0.95)
+        self.btn_yeni = Dugme(parent=self.sol_kapsul, text="+ Yeni Gezegen", position=(0, 0), scale=(.158, .036),
+                              text_size=0.86, color=Color(.14, .44, .34, .95), on_click=self.form_ac)
 
-        Yazi(parent=ui, text="Sol Sürükle: Döndür | Sağ Sürükle: Kaydır | Sağ Tık: Menü | Tekerlek: Zoom | Çift Tık: Odaklan | R: Sıfırla | L: Gündüz",
-             position=(sol_x + .53, -.452), scale=0.9, color=SOLUK)
+        # Alt-sağ kompakt kısayol ipucu
+        self.alt_ipucu = Yazi(parent=ui, text="Sol: Döndür | Sağ: Menü/Kaydır | R: Sıfırla | F11: Ekran",
+                              origin=(.5, 0), position=(.65, -.452), scale=0.72, color=SOLUK)
 
-        sag_x = window.aspect_ratio / 2
-        Dugme(parent=camera.ui, text="Ayarlar", position=(sag_x - 0.34, .465), scale=(.12, .04),
-              color=Color(.2, .5, .7, 1), on_click=self.ayarlar_ac)
-        Dugme(parent=camera.ui, text="Hakkında", position=(sag_x - 0.21, .465), scale=(.12, .04),
-              color=Color(1, .37, .63, 1), on_click=self.hakkinda_ac)
-        Dugme(parent=camera.ui, text="Çıkış", position=(sag_x - 0.08, .465), scale=(.12, .04),
-              color=Color(.8, .2, .25, 1), on_click=application.quit)
+        # Üst-sağ yüzen araç kapsülü
+        self.ust_sag_kapsul = Entity(parent=camera.ui, position=(.5, .452, 0))
+        self.ust_sag_bg = yuzen_kart(self.ust_sag_kapsul, .49, .054, vurgu=None, z=0.95)
+        self.btn_panel = Dugme(parent=camera.ui, text="Gizle", position=(0, .452), scale=(.072, .036),
+                               text_size=0.82, color=TEMA_KART, on_click=self.panel_degistir)
+        self.btn_ayar = Dugme(parent=camera.ui, text="Ayarlar", position=(0, .452), scale=(.086, .036),
+                              text_size=0.84, color=TEMA_KART, on_click=self.ayarlar_ac)
+        self.btn_hak = Dugme(parent=camera.ui, text="Hakkında", position=(0, .452), scale=(.092, .036),
+                             text_size=0.84, color=TEMA_KART, on_click=self.hakkinda_ac)
+        self.btn_cikis = Dugme(parent=camera.ui, text="Çıkış", position=(0, .452), scale=(.074, .036),
+                               text_size=0.84, color=Color(.58, .16, .22, .94), on_click=application.quit)
+
+        # Üst-sol yüzen gezegen kapsülü arka planı
+        self.ust_sol_kapsul = Entity(parent=camera.ui, position=(-.3, .452, 0))
+        self.ust_sol_bg = None
+
+    def arayuz_yerlestir(self):
+        """Ekran çözünürlüğüne ve en-boy oranına göre tüm yüzen HUD kartlarını tam oturtur."""
+        ar = max(1.2, float(window.aspect_ratio))
+        self.son_aspect = ar
+        sol = -ar / 2.0
+        sag = ar / 2.0
+
+        # Sağ yüzen bilgi çekmecesi (üst ve alt kapsüllerden boşluklu)
+        self.sag_panel_grup.position = (sag - self.panel_w / 2.0 - 0.016, 0.0, 0)
+
+        # Sağ üst yüzen araç kapsülü
+        sag_butonlar = [self.btn_cikis, self.btn_hak, self.btn_ayar, self.btn_panel]
+        if hasattr(self, "yz") and getattr(self.yz, "ac_btn", None):
+            self.yz.ac_btn.scale = (.108, .036)
+            sag_butonlar.append(self.yz.ac_btn)
+        x = sag - 0.024
+        sag_en_sag = x
+        for b in sag_butonlar:
+            bw = b.scale_x
+            b.position = (x - bw / 2.0, .452)
+            x -= bw + 0.007
+        sag_en_sol = x + 0.007
+        kapsul_w = (sag_en_sag - sag_en_sol) + 0.018
+        self.ust_sag_kapsul.position = ((sag_en_sag + sag_en_sol) / 2.0, .452, 0)
+        self.ust_sag_bg.scale_x = kapsul_w
+        self.ust_sag_sinir = sag_en_sol - 0.022
+
+        # Alt yüzen kapsüller
+        self.zaman_kapsul.position = (0.0, -.448, 0)
+        self.sol_kapsul.position = (sol + 0.108, -.448, 0)
+        self.alt_ipucu.position = (sag - 0.020, -.452, 0)
+
+        # Yüzey HUD kartı
+        if hasattr(self, "yh_kart"):
+            self.yh_kart.position = (sol + .24, .22, 0)
+
+        self.butonlari_yenile()
 
     def ayarlar_kur(self):
-        self.ust_menu_yazi_olcegi = 1.0
         f = self.ayar_menu = Entity(parent=camera.ui, enabled=False, z=-2)
-        Entity(parent=f, model="quad", color=PANEL, scale=(.46, .55), position=(0, 0, 1))
-        Entity(parent=f, model="quad", color=Color(.4, .8, 1, 1), scale=(.46, .008), position=(0, .271, .5))
-        Yazi(parent=f, text="AYARLAR", position=(-.21, .23), scale=1.2, color=Color(.4, .8, 1, 1))
+        panel_cerceve(f, .52, .68, baslik="AYARLAR & KONFOR", vurgu=TEMA_VURGU, kapat=self.ayarlar_kapat, z=1)
 
-        self.sl_menu_yazi = Kaydirici(f, -.21, .13, .42, 0.4, 2.5, self.ust_menu_yazi_olcegi, 0.1, "Üst Menü Yazı Boyutu", "x", 1)
-        self.sl_kamera = Kaydirici(f, -.21, .05, .42, 0.1, 5.0, self.kamera_hassasiyet, 0.1, "Kamera Hassasiyeti", "x", 1)
+        self.sl_genel_yazi = Kaydirici(f, -.225, .215, .45, 0.75, 1.35, self.ayar["genel_yazi"], 0.05, "Genel Arayüz Yazı Boyutu", "x", 2)
+        self.sl_menu_yazi = Kaydirici(f, -.225, .135, .45, 0.6, 1.5, self.ust_menu_yazi_olcegi, 0.1, "Üst Menü Yazı Boyutu", "x", 1)
+        self.sl_kamera = Kaydirici(f, -.225, .055, .45, 0.1, 5.0, self.kamera_hassasiyet, 0.1, "Kamera Hassasiyeti", "x", 1)
 
-        Yazi(parent=f, text="SİMÜLASYON OLAYLARI", position=(-.21, -.06), scale=0.9, color=Color(1, .5, .2, 1))
-        Dugme(parent=f, text="Göktaşı Yolla", position=(-.12, -.12), scale=(.18, .04),
-              color=Color(.6, .3, .2, 1), on_click=self.goktasi_gonder)
-        Dugme(parent=f, text="Kuyruklu Yıldız", position=(.12, -.12), scale=(.18, .04),
-              color=Color(.2, .6, .8, 1), on_click=self.kuyruklu_yildiz_gonder)
+        ekran_etiket = "Kenarlıksız Tam Ekran" if self.tam_ekran_mod else "Pencere Modu"
+        self.btn_ekran_mod = Dugme(parent=f, text=f"Ekran Modu: {ekran_etiket} (F11)", position=(0, -.025),
+                                   scale=(.45, .038), text_size=0.86, color=TEMA_KART, on_click=self.ekran_modu_degistir)
 
-        Dugme(parent=f, text="Uygula", position=(-.12, -.22), scale=(.18, .04),
-              color=Color(.3, .6, .8, 1), on_click=self.ayarlar_uygula)
-        Dugme(parent=f, text="İptal", position=(.12, -.22), scale=(.18, .04),
-              color=Color(.5, .2, .25, 1), on_click=self.ayarlar_kapat)
+        Yazi(parent=f, text="SİMÜLASYON OLAYLARI", position=(-.225, -.095), scale=0.80, color=TEMA_ALTIN)
+        Dugme(parent=f, text="Göktaşı Yolla", position=(-.115, -.150), scale=(.21, .038),
+              text_size=0.86, color=Color(.48, .22, .16, .95), on_click=self.goktasi_gonder)
+        Dugme(parent=f, text="Kuyruklu Yıldız", position=(.115, -.150), scale=(.21, .038),
+              text_size=0.86, color=Color(.16, .42, .56, .95), on_click=self.kuyruklu_yildiz_gonder)
+
+        Dugme(parent=f, text="Uygula ve Kaydet", position=(-.115, -.265), scale=(.21, .042),
+              text_size=0.88, color=Color(.14, .52, .42, .95), on_click=self.ayarlar_uygula)
+        Dugme(parent=f, text="İptal", position=(.115, -.265), scale=(.21, .042),
+              text_size=0.88, color=TEMA_KART, on_click=self.ayarlar_kapat)
+
+    def ekran_modu_degistir(self):
+        self.tam_ekran_mod = not self.tam_ekran_mod
+        ekran_modu_uygula(self.tam_ekran_mod)
+        etiket = "Kenarlıksız Tam Ekran" if self.tam_ekran_mod else "Pencere Modu"
+        if hasattr(self, "btn_ekran_mod"):
+            self.btn_ekran_mod.text = f"Ekran Modu: {etiket} (F11)"
+        self.ayar["tam_ekran"] = self.tam_ekran_mod
+        ayarlari_kaydet(self.ayar)
+        self.son_aspect = None
 
     def goktasi_gonder(self):
         if not self.dunya_ref:
@@ -456,58 +640,55 @@ class Uygulama(Entity):
 
     def form_kur(self):
         f = self.form = Entity(parent=camera.ui, enabled=False, z=-2)
-        Entity(parent=f, model="quad", color=PANEL, scale=(.8, .86), position=(0, 0, 1))
-        Entity(parent=f, model="quad", color=Color(1, .37, .63, 1), scale=(.8, .008), position=(0, .426, .5))
+        panel_cerceve(f, .80, .82, baslik="GEZEGEN OLUŞTURUCU", vurgu=TEMA_YESIL, kapat=self.form_kapat, z=1)
 
-        Yazi(parent=f, text="GELİŞMİŞ GEZEGEN OLUŞTURUCU", position=(-.35, .40), scale=1.2, color=Color(1, .37, .63, 1))
-        Yazi(parent=f, text="--- YENİ GEZEGEN BİLGİLERİ ---", position=(-.35, .32), scale=1.0, color=Color(1, .6, .8, 1))
+        Yazi(parent=f, text="TEMEL ÖZELLİKLER", position=(-.36, .31), scale=0.85, color=TEMA_ALTIN)
 
-        self.ad_giris = InputField(parent=f, default_value="Aether-7", position=(-.20, .245), scale=(.20, .036), character_limit=18)
-        self.tur = dongu_dugme(f, "Tür: ", ["Kayalık", "Gaz devi", "Buz", "Lav"], -.25, .19, .20)
-        self.renk = dongu_dugme(f, "Renk: ", list(RENKLER), -.25, .14, .20)
-        self.halka = dongu_dugme(f, "Halka: ", ["Yok", "Var"], -.25, .09, .20)
+        self.ad_giris = InputField(parent=f, default_value="Aether-7", position=(-.23, .245), scale=(.26, .036), character_limit=18)
+        self.tur = dongu_dugme(f, "Tür: ", ["Kayalık", "Gaz devi", "Buz", "Lav"], -.23, .19, .26)
+        self.renk = dongu_dugme(f, "Renk: ", list(RENKLER), -.23, .14, .26)
+        self.halka = dongu_dugme(f, "Halka: ", ["Yok", "Var"], -.23, .09, .26)
 
-        self.cap = Kaydirici(f, -.35, .02, .25, 1000, 150000, 12000, 100, "Çap", "km", 0)
-        self.kutle = Kaydirici(f, -.35, -.05, .25, 0.1, 10.0, 1.2, 0.1, "Kütle (Dünya)", "x", 1)
-        self.cekimi = Kaydirici(f, -.35, -.12, .25, 1, 30, 11, 1, "Yerçekimi", "m/s²", 0)
+        self.cap = Kaydirici(f, -.36, .01, .28, 1000, 150000, 12000, 100, "Çap", "km", 0)
+        self.kutle = Kaydirici(f, -.36, -.065, .28, 0.1, 10.0, 1.2, 0.1, "Kütle (Dünya)", "x", 1)
+        self.cekimi = Kaydirici(f, -.36, -.14, .28, 1, 30, 11, 1, "Yerçekimi", "m/s²", 0)
 
-        self.yas = Kaydirici(f, .1, .24, .25, 0.1, 13.0, 4.5, 0.1, "Yaş", "Mlyr", 1)
-        self.atm_var = dongu_dugme(f, "Atmosfer: ", ["Var", "Yok"], .225, .17, .20)
-        self.sicak = Kaydirici(f, .1, .10, .25, -200, 500, 15, 1, "Ort. Sıcaklık", "°C", 0)
-        self.ruzgar = Kaydirici(f, .1, .03, .25, 0, 500, 40, 1, "Rüzgar Hızı", "km/h", 0)
-        self.yogunluk = Kaydirici(f, .1, -.04, .25, 0.5, 15.0, 5.5, 0.1, "Yoğunluk", "g/cm³", 1)
+        Yazi(parent=f, text="ATMOSFER VE İKLİM", position=(.06, .31), scale=0.85, color=TEMA_VURGU)
+        self.yas = Kaydirici(f, .06, .24, .28, 0.1, 13.0, 4.5, 0.1, "Yaş", "Mlyr", 1)
+        self.atm_var = dongu_dugme(f, "Atmosfer: ", ["Var", "Yok"], .20, .17, .28)
+        self.sicak = Kaydirici(f, .06, .09, .28, -200, 500, 15, 1, "Ort. Sıcaklık", "°C", 0)
+        self.ruzgar = Kaydirici(f, .06, .015, .28, 0, 500, 40, 1, "Rüzgar Hızı", "km/h", 0)
+        self.yogunluk = Kaydirici(f, .06, -.06, .28, 0.5, 15.0, 5.5, 0.1, "Yoğunluk", "g/cm³", 1)
 
-        Dugme(parent=f, text="Göktaşı Çarpışmasıyla Oluştur!", position=(-.15, -.25), scale=(.25, .05),
-              color=Color(1, .5, .2, 1), on_click=self.olustur)
-        Dugme(parent=f, text="Seçiliyi Sil", position=(.1, -.25), scale=(.12, .04),
-              color=Color(.6, .2, .25, 1), on_click=self.sil)
-        Dugme(parent=f, text="Kapat", position=(.25, -.25), scale=(.12, .04),
-              color=Color(.2, .4, .6, 1), on_click=self.form_kapat)
+        Dugme(parent=f, text="Göktaşı Çarpışmasıyla Oluştur", position=(-.13, -.29), scale=(.32, .044),
+              text_size=0.88, color=Color(.16, .52, .40, .95), on_click=self.olustur)
+        Dugme(parent=f, text="Seçiliyi Sil", position=(.12, -.29), scale=(.14, .044),
+              text_size=0.88, color=Color(.58, .18, .22, .95), on_click=self.sil)
+        Dugme(parent=f, text="Kapat", position=(.28, -.29), scale=(.13, .044),
+              text_size=0.88, color=TEMA_KART, on_click=self.form_kapat)
 
     def hakkinda_kur(self):
         import hakkinda
-        h = self.hak = Entity(parent=camera.ui, enabled=False)
-        Entity(parent=h, model="quad", color=Color(.05, .06, .16, .97), scale=(.62, .76), position=(0, 0, -1))
-        Entity(parent=h, model="quad", color=Color(1, .37, .63, 1), scale=(.62, .008), position=(0, .378, -1.05))
-        y = .345
+        h = self.hak = Entity(parent=camera.ui, enabled=False, z=-2)
+        panel_cerceve(h, .64, .76, baslik="HAKKINDA", vurgu=TEMA_ALTIN, kapat=self.hakkinda_kapat, z=-1)
+        y = .29
 
         def satir(t, olcek=1.0, renk=YAZI, bosluk=.04):
             nonlocal y
-            Yazi(parent=h, text=t, position=(-.28, y, -1.1), scale=olcek, color=renk)
+            Yazi(parent=h, text=t, position=(-.29, y, -1.1), scale=olcek, color=renk)
             y -= bosluk
-        satir("HAKKINDA", 1.8, Color(1, .6, .8, 1), .075)
-        satir(hakkinda.PROJE_ADI, 1.1, YAZI, .06)
-        satir(hakkinda.OKUL, 1.0, YAZI, .038)
-        satir(hakkinda.BIRIM, 1.0, SOLUK, .038)
+        satir(hakkinda.PROJE_ADI, 1.05, YAZI, .055)
+        satir(hakkinda.OKUL, 0.95, YAZI, .038)
+        satir(hakkinda.BIRIM, 0.92, SOLUK, .038)
         if getattr(hakkinda, "BOLUM", ""):
-            satir(hakkinda.BOLUM, 1.0, SOLUK, .06)
+            satir(hakkinda.BOLUM, 0.92, SOLUK, .055)
         else:
             y -= .02
-        Entity(parent=h, model="quad", color=Color(1, .83, .42, .45), scale=(.5, .002), position=(0, .05, -1.06))
+        Entity(parent=h, model="quad", color=TEMA_KENAR, scale=(.56, .002), position=(0, .05, -1.06))
         ALTIN_RGB, SARI_RGB, BEYAZ_RGB = (1, .83, .42), (1, .95, .6), (.93, .92, 1)
-        satirlar = ([("PROJE LİDERİ", 1.0, ALTIN_RGB), (hakkinda.PROJE_LIDERI, 1.7, SARI_RGB),
+        satirlar = ([("PROJE LİDERİ", 1.0, ALTIN_RGB), (hakkinda.PROJE_LIDERI, 1.6, SARI_RGB),
                      (None, 0, None), ("EKİP", 1.0, ALTIN_RGB)]
-                    + [(ad, 1.5, BEYAZ_RGB) for ad in hakkinda.EKIP])
+                    + [(ad, 1.4, BEYAZ_RGB) for ad in hakkinda.EKIP])
         self.kayan = []
         for metin, olcek, rgb in satirlar:
             t = None if metin is None else Yazi(parent=h, text=metin, origin=(0, 0), position=(0, 0, -1.1),
@@ -515,7 +696,7 @@ class Uygulama(Entity):
             self.kayan.append((t, olcek, rgb))
         self.kay_t = 0.0
         Dugme(parent=h, text="Kapat", position=(0, -.335, -1.1), scale=(.14, .04),
-              color=Color(.25, .27, .5, 1), on_click=self.hakkinda_kapat)
+              color=TEMA_KART, on_click=self.hakkinda_kapat)
 
     def form_ac(self):
         self.ayarlar_kapat()
@@ -533,17 +714,27 @@ class Uygulama(Entity):
         self.hakkinda_kapat()
         self.ayar_menu.enabled = True
         Kaydirici.gorunur = True
+        self.sl_genel_yazi.ata(self.ayar["genel_yazi"])
         self.sl_menu_yazi.ata(self.ust_menu_yazi_olcegi)
         self.sl_kamera.ata(self.kamera_hassasiyet)
+        etiket = "Kenarlıksız Tam Ekran" if self.tam_ekran_mod else "Pencere Modu"
+        self.btn_ekran_mod.text = f"Ekran Modu: {etiket} (F11)"
 
     def ayarlar_kapat(self):
+        genel_yazi_olcegi_uygula(self.ayar["genel_yazi"])
         self.ayar_menu.enabled = False
         Kaydirici.gorunur = False
         Kaydirici.aktif = None
 
     def ayarlar_uygula(self):
-        self.ust_menu_yazi_olcegi = self.sl_menu_yazi.deger
-        self.kamera_hassasiyet = self.sl_kamera.deger
+        self.ayar["genel_yazi"] = round(float(self.sl_genel_yazi.deger), 2)
+        self.ust_menu_yazi_olcegi = round(float(self.sl_menu_yazi.deger), 2)
+        self.kamera_hassasiyet = round(float(self.sl_kamera.deger), 2)
+        self.ayar["ust_menu_yazi"] = self.ust_menu_yazi_olcegi
+        self.ayar["kamera_hassasiyet"] = self.kamera_hassasiyet
+        self.ayar["tam_ekran"] = self.tam_ekran_mod
+        genel_yazi_olcegi_uygula(self.ayar["genel_yazi"])
+        ayarlari_kaydet(self.ayar)
         self.butonlari_yenile()
         self.ayar_menu.enabled = False
         Kaydirici.gorunur = False
@@ -582,38 +773,123 @@ class Uygulama(Entity):
         for b in self.btn:
             destroy(b)
         self.btn = []
-
-        def fare_durumu(buton, uzerinde_mi):
-            try:
-                if uzerinde_mi:
-                    buton.color = buton.highlight_color
-                else:
-                    buton.color = buton.orijinal_renk
-            except Exception:
-                pass
+        if getattr(self, "ust_sol_bg", None):
+            destroy(self.ust_sol_bg)
+            self.ust_sol_bg = None
 
         ad = [("Güneş Sistemi", None, "#ffd36b")] + [(g.v["ad"], g, g.v["renk"]) for g in self.gezegenler]
         n = len(ad) - 1
-        bas_w, bosluk = .15, .008
-        sol_x = -window.aspect_ratio / 2 + 0.02
-        sag_x = window.aspect_ratio / 2
-        kullanilabilir_genislik = (sag_x - 0.60) - sol_x
-        w = min(.12, (kullanilabilir_genislik - bas_w - bosluk * (n + 1)) / max(1, n))
+        ar = max(1.2, float(window.aspect_ratio))
+        sol_x = -ar / 2.0 + 0.022
+        sag_sinir = getattr(self, "ust_sag_sinir", ar / 2.0 - 0.54)
+        bas_w, bosluk = .124, .006
+        kullanilabilir = max(0.35, sag_sinir - sol_x)
+        w = min(.088, (kullanilabilir - bas_w - bosluk * (n + 1)) / max(1, n))
         x = sol_x
+        yazi_olcek = max(0.66, min(1.25, self.ust_menu_yazi_olcegi * (0.84 if w >= 0.072 else 0.72)))
 
         for i, (t, g, renk) in enumerate(ad):
             gw = bas_w if i == 0 else w
             secili = g is self.secili
-            b = Dugme(parent=camera.ui, text=t, position=(x + gw / 2, .465), scale=(gw, .06),
-                      color=hx(renk, 1, 1 if secili else .38), on_click=lambda g=g: self.sec(g, True))
-            b.text_color = Color(.05, .05, .12, 1) if secili else YAZI
-            b.text_entity.scale *= self.ust_menu_yazi_olcegi
-            b.orijinal_renk = b.color
-            b.on_mouse_enter = lambda b=b: fare_durumu(b, True)
-            b.on_mouse_exit = lambda b=b: fare_durumu(b, False)
+            renk_btn = Color(.13, .19, .30, .96) if secili else Color(.055, .075, .13, .88)
+            b = Dugme(
+                parent=camera.ui,
+                text=t,
+                position=(x + gw / 2.0, .452),
+                scale=(gw, .036),
+                text_size=yazi_olcek,
+                color=renk_btn,
+                text_color=hx(renk, 1, 1.25) if secili else YAZI,
+                on_click=lambda g=g: self.sec(g, True),
+            )
+            if secili:
+                # Universe Sandbox 2 tarzı aktif alt vurgu çizgisi
+                cizgi = Entity(parent=b, model="quad", color=hx(renk, 1, 1.2), scale=(0.86, 0.08),
+                               position=(0, -0.46, -0.05))
+                b._vurgu = cizgi
             b.enabled = not (self.yuzey_modu or self.gecis_aktif)
             self.btn.append(b)
             x += gw + bosluk
+
+        # Yüzen üst-sol kapsül arka planı
+        toplam_w = max(0.2, (x - bosluk) - sol_x) + 0.018
+        self.ust_sol_kapsul.position = (sol_x + (toplam_w - 0.018) / 2.0, .452, 0)
+        self.ust_sol_bg = yuzen_kart(self.ust_sol_kapsul, toplam_w, .054, vurgu=None, z=0.95)
+        self.ust_sol_kapsul.enabled = not (self.yuzey_modu or self.gecis_aktif)
+
+    def bolge_degistir(self):
+        if not self.mevcut_bolgeler:
+            return
+        idx = self.mevcut_bolgeler.index(self.secili_bolge) if self.secili_bolge in self.mevcut_bolgeler else 0
+        self.secili_bolge = self.mevcut_bolgeler[(idx + 1) % len(self.mevcut_bolgeler)]
+        self.btn_bolge.text = f"Bölge: {self.secili_bolge}"
+        if self.secili_bolge == "Otomatik":
+            self.st_konum.text = f"Tıklanan nokta: {self.algilanan_bolge or 'Otomatik'}"
+        elif self.secili_bolge == "Tümü":
+            self.st_konum.text = "Tüm biyomlar tek haritada (özgür keşif)"
+        else:
+            self.st_konum.text = f"Seçilen bölge: {self.secili_bolge}"
+
+    def zaman_dilimi_degistir(self):
+        secenekler = ["Gündüz", "Gün Batımı", "Gece"]
+        idx = secenekler.index(self.secili_zaman) if self.secili_zaman in secenekler else 0
+        self.secili_zaman = secenekler[(idx + 1) % len(secenekler)]
+        self.btn_zaman_dilimi.text = f"Işık: {self.secili_zaman}"
+
+    def kamera_modu_degistir(self):
+        self.birinci_sahis = not self.birinci_sahis
+        if self.astronot:
+            self.astronot.visible = not self.birinci_sahis
+        if hasattr(self, "btn_kamera_mod"):
+            mod_ad = "1. Şahıs (V)" if self.birinci_sahis else "3. Şahıs (V)"
+            self.btn_kamera_mod.text = f"Kamera: {mod_ad}"
+        if self.birinci_sahis:
+            self.yuzey_pitch = max(-35.0, min(45.0, self.yuzey_pitch - 6.0))
+        else:
+            self.yuzey_pitch = max(6.0, min(68.0, max(10.0, self.yuzey_pitch)))
+        self.yuzey_kamera(0.0, ani=True)
+
+    def yuzey_bildirim_goster(self, metin, sure=4.5, renk=TEMA_ALTIN):
+        self.yuzey_uyari_yazi.text = metin
+        self.yuzey_uyari_yazi.color = renk
+        self.yuzey_uyari_kart.enabled = True
+        self.bildirim_t = sure
+
+    def platform_ucus_degistir(self):
+        if not self.yuzey_modu or not self.yuzey_motor or not self.yuzey_motor.platform_kok:
+            return
+        self.ucus_modu = not self.ucus_modu
+        if self.ucus_modu:
+            self.astronot_vy = 0.0
+            self.yerde_mi = True
+            self.kp_btn_uc.text = "Kontrolü Bırak (E)"
+            self.kp_baslik.text = "UÇUŞ MODU AKTİF (UZAY GEMİSİ)"
+            self.kp_metin.text = "WASD: Uç | Space: Yüksel | Shift/Ctrl: Alçal | Q: Yüzeye İn"
+            self.yuzey_bildirim_goster("Platform uçuş kontrolü aktif! Gezegeni boydan boya gezebilirsiniz.", 3.5, TEMA_VURGU)
+            if not self.birinci_sahis:
+                self.yuzey_dist_h = max(self.yuzey_dist_h, 16.0 if self.yuzey_motor.platform_modu else 11.5)
+        else:
+            self.kp_btn_uc.text = "Uçuşu Başlat (E)"
+            self.kp_baslik.text = "PLATFORM KONTROL PANELİ"
+            self.kp_metin.text = "[E] Platformu Uçur (Uzay Gemisi Modu) | [Q] Yüzeye İn"
+            if not self.birinci_sahis:
+                self.yuzey_dist_h = 8.5
+
+    def platform_yuzeye_in(self):
+        if not self.yuzey_modu or not self.yuzey_motor:
+            return
+        ok, mesaj = self.yuzey_motor.yuzeye_in_dene()
+        if ok:
+            self.ucus_modu = False
+            self.kp_btn_uc.text = "Uçuşu Başlat (E)"
+            self.kp_baslik.text = "PLATFORM KONTROL PANELİ"
+            self.kp_metin.text = "[E] Platformu Uçur | Platformdan inip yürüyebilirsiniz"
+            if self.astronot:
+                pk = self.yuzey_motor.platform_kok.position
+                self.astronot.position = pk + Vec3(0, 0.16, 0)
+            self.yuzey_bildirim_goster(mesaj, 4.0, TEMA_YESIL)
+        else:
+            self.yuzey_bildirim_goster(f"UYARI: {mesaj}", 5.0, TEMA_ALTIN)
 
     def oynat_durdur(self):
         self.calisiyor = not self.calisiyor
@@ -652,7 +928,7 @@ class Uygulama(Entity):
         aci = math.radians(self.astronot.rotation_y)
         ileri = Vec3(math.sin(aci), 0, math.cos(aci))
         konum = self.astronot.position + ileri * 1.6
-        konum.y = 0.0
+        konum.y = self.yuzey_motor.yurume_yuksekligi(konum.x, konum.z) if self.yuzey_motor else 0.0
 
         kok = Entity(parent=self.yuzey_kok, position=konum, rotation_y=self.astronot.rotation_y)
         Entity(parent=kok, model="sphere", color=Color(0.55, 0.58, 0.62, 1),
@@ -716,10 +992,6 @@ class Uygulama(Entity):
         if not g:
             return
 
-        if g.v["ad"] == "Dünya":
-            self.dunya_uyari.enabled = True
-            return
-
         self.sec(g)
         self.surukle_bitir()
         self.yuzey_surukle = False
@@ -732,6 +1004,8 @@ class Uygulama(Entity):
 
         for b in self.btn:
             b.enabled = False
+        for e in (self.ust_sol_kapsul, self.ust_sag_kapsul, self.btn_panel, self.btn_ayar, self.btn_hak, self.btn_cikis, self.yz.ac_btn):
+            e.enabled = False
         self.sag_panel_grup.enabled = False
         self.alt_cubuk_grup.enabled = False
         for e in self.dyn:
@@ -739,206 +1013,141 @@ class Uygulama(Entity):
 
     def yuzey_modunu_aktiflestir(self):
         self.yuzey_modu = True
+        self.birinci_sahis = False
+        self.ucus_modu = False
+        if sahne.UZAY_SKY is not None:
+            sahne.UZAY_SKY.enabled = False
+        self.bildirim_t = 0.0
+        self.konsol_panel.enabled = False
+        self.yuzey_uyari_kart.enabled = False
+        for b in self.btn:
+            b.enabled = False
+        for e in (self.ust_sol_kapsul, self.ust_sag_kapsul, self.btn_panel, self.btn_ayar, self.btn_hak, self.btn_cikis, self.yz.ac_btn):
+            e.enabled = False
+        self.sag_panel_grup.enabled = False
+        self.alt_cubuk_grup.enabled = False
         g = self.hedef_yuzey_gezegen
         v = g.v
 
+        if self.yuzey_motor:
+            self.yuzey_motor.temizle()
+            self.yuzey_motor = None
         if self.yuzey_kok:
             destroy(self.yuzey_kok)
         self.yuzey_kok = Entity(position=self.yuzey_merkez)
         self.ates_listesi = []
-        self.numune_nesneleri = []
         self.dikilen_bayraklar = []
         self.envanter = {"Kaya": 0, "Buz": 0, "Lav": 0}
         self.bayrak_sayisi = 0
 
-        R = random.Random(sum(map(ord, v["ad"])) * 997)
-        ana_rgb = dokular.hex_rgb(v["renk"])
-        pal = (dokular.ton(ana_rgb, 0.45), ana_rgb, dokular.ton(ana_rgb, 1.35))
-        dokular.boyut(512)
-        zemin_img, _ = dokular.kaya(R, pal, krater=45, kutup=False)
-        zemin_tex = Texture(zemin_img)
-
-        self.yuzey_zemin = Entity(
-            parent=self.yuzey_kok,
-            model="plane",
-            scale=(300, 1, 300),
-            texture=zemin_tex,
-            texture_scale=(12, 12),
-            unlit=True,
-            position=(0, 0, 0)
+        # Hibrit seçilen bölge ('Otomatik' / 'Tümü' / belirli bölge) + dış görünüm rengiyle 3B yüzey kur
+        bolge = self.secili_bolge if self.secili_bolge in gezegen_bolgeleri(v) else "Otomatik"
+        self.yuzey_motor = GercekciYuzey(
+            self.yuzey_kok, v,
+            bolge=bolge,
+            zaman_dilimi=self.secili_zaman,
+            algilanan_bolge=self.algilanan_bolge,
+            hit_rgb=self.algilanan_hit_rgb,
         )
+        self.numune_nesneleri = self.yuzey_motor.numuneler
 
-        atm_renk = hx(v.get("atm_renk", v["renk"]), 0.35, 0.5)
-        Entity(
-            parent=self.yuzey_kok,
-            model="sphere",
-            scale=(280, 140, 280),
-            color=atm_renk,
-            double_sided=True,
-            unlit=True,
-            position=(0, -10, 0)
-        )
-
-        sicaklik = v.get("sicak", 15)
-        tur_bilgi = v.get("bilgi", "").lower()
-
-        kaya_renk_1 = hx(v["renk"], 1.0, 0.55)
-        kaya_renk_2 = hx(v["renk"], 1.0, 0.38)
-
-        for _ in range(95):
-            rx = R.uniform(-110, 110)
-            rz = R.uniform(-110, 110)
-            if abs(rx) < 6 and abs(rz) < 6:
-                continue
-
-            if sicaklik >= 60 or "lav" in tur_bilgi or v["ad"] in ("Merkür", "Venüs"):
-                secim = R.choice(["kaya", "kaya", "ates", "lav"])
-            elif sicaklik <= -20 or "buz" in tur_bilgi or v["ad"] in ("Mars", "Uranüs", "Neptün", "Satürn", "Jüpiter"):
-                secim = R.choice(["kaya", "buz", "buz"])
-            else:
-                secim = R.choice(["kaya", "kaya", "buz" if sicaklik < 5 else "kaya"])
-
-            if secim == "kaya":
-                bx = R.uniform(1.2, 4.2)
-                by = R.uniform(0.8, 2.8)
-                bz = R.uniform(1.2, 4.2)
-                ent = Entity(
-                    parent=self.yuzey_kok,
-                    model="sphere",
-                    color=R.choice([kaya_renk_1, kaya_renk_2]),
-                    scale=(bx, by, bz),
-                    position=(rx, by * 0.35, rz),
-                    rotation=(R.uniform(0, 25), R.uniform(0, 360), R.uniform(0, 25)),
-                    unlit=True
-                )
-                self.numune_nesneleri.append({
-                    "tur": "Kaya",
-                    "pos": Vec3(rx, 0, rz),
-                    "parcalar": [ent],
-                    "toplanmis": False
-                })
-            elif secim in ("ates", "lav"):
-                cap = R.uniform(1.5, 3.8)
-                parcalar = []
-                havuz = Entity(
-                    parent=self.yuzey_kok,
-                    model="sphere",
-                    color=Color(1.0, 0.25, 0.0, 1),
-                    scale=(cap, 0.25, cap),
-                    position=(rx, 0.08, rz),
-                    unlit=True
-                )
-                parcalar.append(havuz)
-                for _ in range(3):
-                    yuk = R.uniform(1.4, 3.2)
-                    alev = Entity(
-                        parent=self.yuzey_kok,
-                        model="cube",
-                        color=Color(1.0, R.uniform(0.45, 0.85), 0.05, 0.95),
-                        scale=(cap * 0.28, yuk, cap * 0.28),
-                        position=(rx + R.uniform(-0.3, 0.3), yuk * 0.5, rz + R.uniform(-0.3, 0.3)),
-                        rotation=(0, R.uniform(0, 90), 0),
-                        unlit=True
-                    )
-                    parcalar.append(alev)
-                    self.ates_listesi.append((alev, yuk, R.uniform(0, 6.28)))
-                self.numune_nesneleri.append({
-                    "tur": "Lav",
-                    "pos": Vec3(rx, 0, rz),
-                    "parcalar": parcalar,
-                    "toplanmis": False
-                })
-            elif secim == "buz":
-                gen = R.uniform(0.8, 2.2)
-                yuk = R.uniform(2.2, 6.0)
-                ent = Entity(
-                    parent=self.yuzey_kok,
-                    model="cube",
-                    color=Color(0.65, 0.92, 1.0, 0.92),
-                    scale=(gen, yuk, gen),
-                    position=(rx, yuk * 0.45, rz),
-                    rotation=(R.uniform(-12, 12), R.uniform(0, 180), R.uniform(-12, 12)),
-                    unlit=True
-                )
-                self.numune_nesneleri.append({
-                    "tur": "Buz",
-                    "pos": Vec3(rx, 0, rz),
-                    "parcalar": [ent],
-                    "toplanmis": False
-                })
-
-        # Eklemli Astronot Modeli ve Sırt Çantasında "BOĞAZLIYAN M.Y.O." Yazısı
-        self.astronot = Entity(parent=self.yuzey_kok, position=(0, 0, 0))
+        # Eklemli Astronot / Gezgin Modeli (Sırt Çantasında "BOĞAZLIYAN M.Y.O." Yazısı)
+        bas_pos = self.yuzey_motor.baslangic_konumu()
+        self.astronot = Entity(parent=self.yuzey_kok, position=bas_pos)
+        giysi_r = Color(0.20, 0.34, 0.56, 1) if v["ad"] == "Dünya" else Color(0.92, 0.94, 0.98, 1)
+        pant_r = Color(0.16, 0.20, 0.28, 1) if v["ad"] == "Dünya" else Color(0.84, 0.86, 0.90, 1)
         # Gövde
-        Entity(parent=self.astronot, model="cube", color=Color(0.95, 0.95, 0.98, 1),
+        Entity(parent=self.astronot, model="cube", color=giysi_r,
                scale=(0.75, 1.0, 0.45), position=(0, 1.25, 0), unlit=True)
         # Turuncu Göğüs Şeridi
         Entity(parent=self.astronot, model="cube", color=Color(1.0, 0.45, 0.1, 1),
-               scale=(0.77, 0.25, 0.47), position=(0, 1.4, 0), unlit=True)
+               scale=(0.77, 0.22, 0.47), position=(0, 1.4, 0), unlit=True)
         # Sırt Çantası (Yaşam Destek Ünitesi)
-        Entity(parent=self.astronot, model="cube", color=Color(0.75, 0.78, 0.82, 1),
+        Entity(parent=self.astronot, model="cube", color=Color(0.68, 0.72, 0.78, 1),
                scale=(0.55, 0.75, 0.32), position=(0, 1.3, -0.32), unlit=True)
-        # Sırttaki Çantanın Arkasına Okul Yazısı (Text bileşeni)
         Text(parent=self.astronot, text="BOĞAZLIYAN M.Y.O.", origin=(0, 0),
              position=(0, 1.38, -0.49), rotation=(0, 180, 0), scale=2.5, color=Color(1, 0.85, 0.2, 1))
 
-        # Kask ve Altın/Mavi Vizör
-        Entity(parent=self.astronot, model="sphere", color=Color(0.98, 0.98, 1.0, 1),
-               scale=(0.68, 0.68, 0.68), position=(0, 2.05, 0), unlit=True)
-        Entity(parent=self.astronot, model="sphere", color=Color(0.1, 0.75, 0.95, 1),
-               scale=(0.52, 0.42, 0.45), position=(0, 2.05, 0.18), unlit=True)
+        # Kask ve Vizör
+        Entity(parent=self.astronot, model="sphere", color=Color(0.95, 0.96, 0.99, 1),
+               scale=(0.66, 0.66, 0.66), position=(0, 2.05, 0), unlit=True)
+        Entity(parent=self.astronot, model="sphere", color=Color(0.10, 0.65, 0.88, 1),
+               scale=(0.50, 0.40, 0.44), position=(0, 2.05, 0.18), unlit=True)
 
         # Kollar ve Bacaklar
-        self.sol_kol = Entity(parent=self.astronot, model="cube", color=Color(0.9, 0.9, 0.95, 1),
+        self.sol_kol = Entity(parent=self.astronot, model="cube", color=giysi_r,
                               scale=(0.24, 0.8, 0.24), position=(-0.52, 1.2, 0), unlit=True)
-        self.sag_kol = Entity(parent=self.astronot, model="cube", color=Color(0.9, 0.9, 0.95, 1),
+        self.sag_kol = Entity(parent=self.astronot, model="cube", color=giysi_r,
                               scale=(0.24, 0.8, 0.24), position=(0.52, 1.2, 0), unlit=True)
-        self.sol_bacak = Entity(parent=self.astronot, model="cube", color=Color(0.85, 0.85, 0.9, 1),
+        self.sol_bacak = Entity(parent=self.astronot, model="cube", color=pant_r,
                                 scale=(0.28, 0.75, 0.28), position=(-0.22, 0.38, 0), unlit=True)
-        self.sag_bacak = Entity(parent=self.astronot, model="cube", color=Color(0.85, 0.85, 0.9, 1),
+        self.sag_bacak = Entity(parent=self.astronot, model="cube", color=pant_r,
                                 scale=(0.28, 0.75, 0.28), position=(0.22, 0.38, 0), unlit=True)
 
         self.astronot_vy = 0.0
         self.yerde_mi = True
         self.yuzey_yaw = 0.0
-        self.yuzey_pitch = 20.0
-        self.yuzey_dist = 8.0
-        self.yuzey_dist_h = 8.0
+        self.yuzey_pitch = 7.0
+        self.yuzey_dist = 8.5
+        self.yuzey_dist_h = 8.5
         self.yuzey_kam_y = 0.0
         self.yuzey_hizala = False
 
+        sicaklik = v.get("sicak", 15)
         cekimi = v.get("cekimi", YERCEKIMI_TABLOSU.get(v["ad"], 9.81))
         ruzgar = v.get("ruzgar", 10)
         basinc = v.get("basinc", 1.0)
         self.yh_baslik.text = f"YÜZEY KEŞFİ: {v['ad'].upper()}"
         self.yh_bilgi.text = (
+            f"Bölge: {self.yuzey_motor.bolge_etiket} ({self.yuzey_motor.zaman_dilimi})\n"
             f"Sıcaklık: {sicaklik} °C | Yerçekimi: {cekimi:.2f} m/s²\n"
             f"Rüzgar: {ruzgar} km/s | Basınç: {basinc} bar\n"
-            f"Yürüme: WASD / Yön | Zıplama: Space\n"
-            f"Türk Bayrağı Dik: F | Numune Topla: E"
+            f"WASD: Yürü | Space: Zıpla | V: 1./3. Şahıs"
         )
+        self.btn_kamera_mod.text = "Kamera: 3. Şahıs (V)"
         self.yuzey_hud_guncelle()
-        self.yh_ipucu.text = "Keşfe başlamak için yürüyün, F ile Türk Bayrağı dikin."
+        self.yh_ipucu.text = "WASD: Yürü | Platform Konsolu: E (Uçur) / Q (Yüzeye İn) | V: 1./3. Şahıs | ESC: Yörünge"
         self.yuzey_hud.enabled = True
+        self.yuzey_kamera_hazirla()
+        if self.yuzey_motor.gaz_yuzeysiz:
+            self.yuzey_bildirim_goster(
+                f"{v['ad']} bir gaz devidir (katı yüzey yok). Öndeki konsola gidip [E] ile platformu uçurabilirsiniz!",
+                5.5, TEMA_VURGU,
+            )
 
     def yuzey_modundan_cik(self):
         self.yuzey_modu = False
+        self.birinci_sahis = False
+        self.ucus_modu = False
+        self.bildirim_t = 0.0
+        self.konsol_panel.enabled = False
+        self.yuzey_uyari_kart.enabled = False
         self.gecis_aktif = False
         self.gecis_perde.enabled = False
         self.yuzey_hud.enabled = False
+        if sahne.UZAY_SKY is not None:
+            sahne.UZAY_SKY.enabled = True
+        try:
+            camera.clip_plane_far = 10000.0
+        except Exception:
+            pass
+        if self.yuzey_motor:
+            self.yuzey_motor.temizle()
+            self.yuzey_motor = None
         if self.yuzey_kok:
             destroy(self.yuzey_kok)
             self.yuzey_kok = None
         self.ates_listesi.clear()
-        self.numune_nesneleri.clear()
+        self.numune_nesneleri = []
         self.dikilen_bayraklar.clear()
 
-        self.sag_panel_grup.enabled = True
+        self.sag_panel_grup.enabled = self.panel_acik
         self.alt_cubuk_grup.enabled = True
+        for e in (self.ust_sol_kapsul, self.ust_sag_kapsul, self.btn_panel, self.btn_ayar, self.btn_hak, self.btn_cikis, self.yz.ac_btn):
+            e.enabled = True
         for b in self.btn:
             b.enabled = True
         self.sec(self.hedef_yuzey_gezegen)
-        # yörünge kamerasına ışınlanmak yerine yumuşakça geç
         self.pos_eski = Vec3(camera.position)
         self.pos_w = 0.0
         self.odak_w = 1.0
@@ -1010,6 +1219,9 @@ class Uygulama(Entity):
         return he is not None and he.has_ancestor(camera.ui)
 
     def input(self, key):
+        if key == "f11":
+            self.ekran_modu_degistir()
+            return
         # Atmosfere iniş animasyonu sırasında hiçbir kamera girdisi alma
         if self.gecis_aktif:
             if key == "escape":
@@ -1018,18 +1230,31 @@ class Uygulama(Entity):
 
         if self.yuzey_modu:
             if key == "escape":
-                self.yuzey_modundan_cik()
-            elif key == "f":
+                if self.ucus_modu:
+                    self.platform_ucus_degistir()
+                else:
+                    self.yuzey_modundan_cik()
+            elif key == "v":
+                self.kamera_modu_degistir()
+            elif key == "f" and not self.ucus_modu:
                 self.bayrak_dik()
+            elif key == "q":
+                if self.ucus_modu or (self.yuzey_motor and self.astronot and self.yuzey_motor.konsol_mesafe(self.astronot.position) <= 4.2):
+                    self.platform_yuzeye_in()
             elif key == "e":
-                self.numune_topla()
-            elif key == "scroll up":
+                if self.ucus_modu:
+                    self.platform_ucus_degistir()
+                elif self.yuzey_motor and self.astronot and self.yuzey_motor.konsol_mesafe(self.astronot.position) <= 4.2:
+                    self.platform_ucus_degistir()
+                else:
+                    self.numune_topla()
+            elif key == "scroll up" and not self.birinci_sahis:
                 self.yuzey_dist_h = max(3.5, self.yuzey_dist_h * 0.9)
-            elif key == "scroll down":
-                self.yuzey_dist_h = min(22.0, self.yuzey_dist_h * 1.1)
+            elif key == "scroll down" and not self.birinci_sahis:
+                self.yuzey_dist_h = min(32.0, self.yuzey_dist_h * 1.1)
             elif key == "c":
-                self.yuzey_hizala = True           # kamerayı karakterin arkasına al
-            elif key == "space" and self.yerde_mi:
+                self.yuzey_hizala = True
+            elif key == "space" and not self.ucus_modu and self.yerde_mi:
                 v = self.hedef_yuzey_gezegen.v
                 cekim = v.get("cekimi", YERCEKIMI_TABLOSU.get(v["ad"], 9.81))
                 oran = max(0.25, cekim / 9.81)
@@ -1053,7 +1278,6 @@ class Uygulama(Entity):
         elif key == "left mouse down":
             if not self.ui_ustunde():
                 self.sag_tik_menu.enabled = False
-                self.dunya_uyari.enabled = False
                 if self.ctrl_basili():
                     mod = "pan"                       # Ctrl + sol: kaydır (touchpad için)
                 elif self.shift_basili() and self.secili:
@@ -1066,7 +1290,6 @@ class Uygulama(Entity):
         elif key in ("right mouse down", "middle mouse down"):
             if not self.ui_ustunde():
                 self.sag_tik_menu.enabled = False
-                self.dunya_uyari.enabled = False
                 if key == "middle mouse down":
                     self.surukle_orta = True
                 self.surukle_baslat("pan", "right" if key.startswith("right") else "middle")
@@ -1099,8 +1322,6 @@ class Uygulama(Entity):
         elif key == "escape":
             if self.yz.acik():
                 self.yz.kapat()
-            elif self.dunya_uyari.enabled:
-                self.dunya_uyari.enabled = False
             elif self.sag_tik_menu.enabled:
                 self.sag_tik_menu.enabled = False
             elif self.hak.enabled:
@@ -1117,16 +1338,17 @@ class Uygulama(Entity):
         for e in self.dyn:
             destroy(e)
         self.dyn = []
+        ui = self.sag_panel_grup
         g = self.secili
         if g is None:
-            self.p_serit.color = Color(1, .8, .4, 1)
-            self.p_ad.text, self.p_ad.color = getattr(bilgiler, "BASLIK", "Güneş Sistemi"), Color(1, .83, .42, 1)
-            aciklama = getattr(bilgiler, "ACIKLAMA", "") or " "
+            self.p_serit.color = TEMA_ALTIN
+            self.p_ad.text, self.p_ad.color = getattr(bilgiler, "BASLIK", "Güneş Sistemi"), TEMA_ALTIN
+            aciklama = metni_sar(getattr(bilgiler, "ACIKLAMA", "") or " ", 36)
             maddeler = getattr(bilgiler, "MADDELER", [])
             self.p_bilgi.text = aciklama
-            satir = sum(max(1, math.ceil(len(p) / 45)) for p in aciklama.split("\n"))
-            self.p_stat.position = (self.PX, max(-.35, .35 - satir * .035 - .02))
-            self.p_stat.text = "\n".join(f"{b}: {d}" for b, d in maddeler) or " "
+            satir = len(aciklama.split("\n"))
+            self.p_stat.position = (self.PX, max(-.25, .335 - satir * .024 - .03))
+            self.p_stat.text = metni_sar("\n".join(f"{b}: {d}" for b, d in maddeler) or " ", 36)
             self.p_atm.enabled = False
             self.canli_grup.enabled = False
             return
@@ -1134,9 +1356,10 @@ class Uygulama(Entity):
         v = g.v
         self.p_serit.color = hx(v["renk"])
         self.p_ad.text, self.p_ad.color = v["ad"], hx(v["renk"], 1, 1.15)
-        self.p_bilgi.text = v["bilgi"]
-        satir = sum(max(1, math.ceil(len(p) / 45)) for p in v["bilgi"].split("\n"))
-        self.p_stat.position = (self.PX, max(-.15, .35 - satir * .035 - .02))
+        aciklama = metni_sar(v["bilgi"], 36)
+        self.p_bilgi.text = aciklama
+        satir = len(aciklama.split("\n"))
+        self.p_stat.position = (self.PX, max(.08, .335 - satir * .024 - .02))
         km = f"{v['yaricap_km']:,.0f}".replace(",", " ")
         self.p_stat.text = (f"Yarıçap: {km} km\nGüneş’e uzaklık: {v['au']} AU\n"
                             f"Yörünge periyodu: {v['periyot']} gün\nBilinen uydu: {v['uydu']}")
@@ -1145,28 +1368,30 @@ class Uygulama(Entity):
         self.canli_grup.enabled = True
 
         top = sum(y for _, y in v["gazlar"])
+        bar_w = self.panel_w - 0.055
         x = self.PX
         for i, (a, y) in enumerate(v["gazlar"]):
             c = hx(gezegenler.GAZ_RENK.get(a, PALET[i % len(PALET)])) if hasattr(gezegenler, 'GAZ_RENK') else hx(PALET[i % len(PALET)])
-            w = y / top * .44
-            self.dyn.append(Entity(parent=camera.ui, model="quad", color=c, scale=(w, .018),
-                                   origin=(-.5, 0), position=(x, -.01, -.01)))
+            w = y / top * bar_w
+            self.dyn.append(Entity(parent=ui, model="quad", color=c, scale=(w, .016),
+                                   origin=(-.5, 0), position=(x, -.018, -.01)))
             x += w
-            lx, ly = self.PX + (i % 2) * .22, -.04 - (i // 2) * .035
-            self.dyn.append(Entity(parent=camera.ui, model="quad", color=c, scale=(.012, .012),
-                                   position=(lx + .006, ly - .011, -.01)))
-            self.dyn.append(Yazi(parent=camera.ui, text=f"{a} %{y / top * 100:.1f}",
-                                 position=(lx + .02, ly), scale=.8, color=YAZI))
+            lx, ly = self.PX + (i % 2) * (bar_w * 0.5), -.045 - (i // 2) * .030
+            self.dyn.append(Entity(parent=ui, model="quad", color=c, scale=(.011, .011),
+                                   position=(lx + .005, ly - .009, -.01)))
+            self.dyn.append(Yazi(parent=ui, text=f"{a} %{y / top * 100:.1f}",
+                                 position=(lx + .018, ly), scale=.74, color=YAZI))
 
     def canli(self):
         g = self.secili
         g.canli_guncelle()
+        bar_w = self.panel_w - 0.055
         for L, (t, e, y), (ad, _, birim, _, renk) in zip(g.canli, self.satirlar, gezegenler.CANLI if hasattr(gezegenler, 'CANLI') else CANLI):
             t.text = f"{ad}: {bicim(L['v'])} {birim}"
             h = L["h"]
             lo, hi = min(h), max(h)
             r = (hi - lo) or 1
-            e.model = Mesh(vertices=[Vec3(self.PX + i / 39 * .44, y - .11 + (v - lo) / r * .05, -.02)
+            e.model = Mesh(vertices=[Vec3(self.PX + i / 39 * bar_w, y - .075 + (v - lo) / r * .045, -.02)
                                      for i, v in enumerate(h)], mode="line", thickness=2)
 
     # ================= KAMERA SİSTEMİ (Universe Sandbox tarzı, kutupsuz trackball) =================
@@ -1362,9 +1587,22 @@ class Uygulama(Entity):
         if hedef_g is not None:
             self.sag_tik_gezegen = hedef_g
             self.st_baslik.text = hedef_g.v["ad"]
+            # Tıklanan 3B noktadan enlem, biyom, dış görünüm rengi ve gündüz/gece otomatik algılama
+            hit_pt = getattr(mouse, "world_point", None)
+            algilanan, zaman_d, lat, hit_rgb = bolge_algila(hedef_g, hit_pt)
+            self.mevcut_bolgeler = gezegen_bolgeleri(hedef_g.v)
+            self.algilanan_bolge = algilanan
+            self.algilanan_hit_rgb = hit_rgb
+            self.secili_bolge = "Otomatik"
+            self.secili_zaman = zaman_d
+            yon_k = "K" if lat >= 0 else "G"
+            self.st_konum.text = f"{abs(lat):.0f}° {yon_k} | {zaman_d} -> {algilanan}"
+            self.btn_bolge.text = "Bölge: Otomatik"
+            self.btn_zaman_dilimi.text = f"Işık: {zaman_d}"
+
             ar = window.aspect_ratio
-            self.sag_tik_menu.position = (max(-ar / 2 + .21, min(ar / 2 - .21, mouse.x)),
-                                          max(-.5 + .22, min(.5 - .22, mouse.y)))
+            self.sag_tik_menu.position = (max(-ar / 2 + .23, min(ar / 2 - .23, mouse.x)),
+                                          max(-.5 + .29, min(.5 - .29, mouse.y)))
             self.sl_aci.ata(hedef_g.aci)
             self.btn_donme.text = f"Kendi Ekseninde Dönüş: {'Açık' if self.donme_acik else 'Kapalı'}"
             self.sag_tik_menu.enabled = True
@@ -1466,33 +1704,52 @@ class Uygulama(Entity):
                 self.kam_f, self.kam_u = hf, hu
                 self.yon_hedef = None
 
-    # ---- yüzey (3. şahıs) kamerası ----
+    # ---- yüzey kamerası (düz ufuk / sıfır roll garantisi + 3. şahıs / 1. şahıs) ----
     def yuzey_kamera(self, dt, ani=False):
-        """Karakterin arkasında duran kamera. Yatayda birebir bağlıdır (gecikme/sapma yok),
-        yalnızca dikey takip yumuşatılır; böylece zıplayınca kamera sarsılmaz."""
+        """Sıfır eğimli (roll=0) yüzey kamerası: binalar ve ufuk her zaman tam dikey görünür."""
         if not self.astronot:
             return
         ow = self.astronot.world_position
-        k = 1.0 if ani else 1 - math.exp(-dt * 9)
+        k = 1.0 if ani else 1 - math.exp(-dt * 10)
         self.yuzey_kam_y += (self.astronot.y - self.yuzey_kam_y) * k
         odak = Vec3(ow.x, ow.y - self.astronot.y + self.yuzey_kam_y, ow.z)
         ry = math.radians(self.yuzey_yaw)
         rp = math.radians(self.yuzey_pitch)
-        ofset = Vec3(math.sin(ry) * math.cos(rp), math.sin(rp), -math.cos(ry) * math.cos(rp)) * self.yuzey_dist
-        camera.position = odak + Vec3(0, 1.8, 0) + ofset
-        camera.look_at(odak + Vec3(0, 1.5, 0))
+
+        if self.birinci_sahis:
+            camera.position = odak + Vec3(0, 1.85, 0)
+            ileri = Vec3(-math.sin(ry) * math.cos(rp), -math.sin(rp), math.cos(ry) * math.cos(rp))
+            camera.look_at(camera.position + ileri * 10.0)
+        else:
+            ofset = Vec3(math.sin(ry) * math.cos(rp), math.sin(rp), -math.cos(ry) * math.cos(rp)) * self.yuzey_dist
+            camera.position = odak + Vec3(0, 2.0, 0) + ofset
+            camera.look_at(odak + Vec3(0, 1.8, 0))
+        # Ufuk eğilmesini ve yamuk bina görünümünü kesin olarak sıfırla
+        try:
+            camera.setHpr(camera.getH(), camera.getP(), 0.0)
+        except Exception:
+            camera.rotation_z = 0.0
+        # Sonsuz 360° atmosfer kubbesini her karede tam kameranın merkezine kilitle (1. ve 3. şahıs)
+        if self.yuzey_motor and self.yuzey_kok and self.yuzey_motor.gok_kubbe is not None:
+            kam_yerel = camera.world_position - self.yuzey_kok.world_position
+            self.yuzey_motor.gok_kubbe.position = kam_yerel
+            self.yuzey_motor.gok_kubbe.setShaderInput("irtifa", max(0.0, float(kam_yerel.y)))
+            if self.yuzey_motor.halka_ent is not None:
+                self.yuzey_motor.halka_ent.position = Vec3(kam_yerel.x, kam_yerel.y + 55.0, kam_yerel.z + 95.0)
 
     def yuzey_kamera_hazirla(self):
-        """Yüzeye inince kamera uçarak gelmez; anında karakterin tam arkasına yerleşir."""
-        self.yuzey_yaw = -self.astronot.rotation_y     # kameranın bakışı = karakterin baktığı yön
-        self.yuzey_pitch = 20.0
-        self.yuzey_dist = self.yuzey_dist_h = 8.0
-        self.yuzey_kam_y = 0.0
+        """Yüzeye inince kamera düz ufukla karakterin tam arkasına yerleşir."""
+        self.yuzey_yaw = -self.astronot.rotation_y
+        self.yuzey_pitch = 9.0
+        self.yuzey_dist = self.yuzey_dist_h = 8.5
+        self.yuzey_kam_y = self.astronot.y
         self.yuzey_hizala = False
         self.yuzey_surukle = False
         self.fare_onceki = None
         try:
             camera.clip_plane_near = 0.1
+            camera.clip_plane_far = 1400.0
+            camera.setHpr(0.0, 0.0, 0.0)
         except Exception:
             pass
         self.yakin_kesme = 0.1
@@ -1506,16 +1763,16 @@ class Uygulama(Entity):
     # ---- gezegen dönüşü (sağ tık menüsünde) ----
     def donus_kur(self):
         m = self.sag_tik_menu
-        dugme_renk = Color(.25, .27, .5, 1)
-        Yazi(parent=m, text="GEZEGEN DÖNÜŞÜ", position=(-.18, .088), scale=.8, color=SOLUK)
-        self.btn_donme = Dugme(parent=m, text="Kendi Ekseninde Dönüş: Açık", position=(0, .035), scale=(.36, .034),
-                               color=dugme_renk, on_click=self.donme_ac_kapa)
-        self.sl_donme = Kaydirici(m, -.18, -.03, .35, 0.0, 10.0, 1.0, .25, "Dönüş Hızı", "x", 2)
-        self.sl_aci = Kaydirici(m, -.18, -.10, .35, 0.0, 360.0, 0.0, 1.0, "Dönüş Açısı (gün-gece)", "°", 0)
-        Dugme(parent=m, text="Gündüz Tarafına Bak", position=(-.092, -.165), scale=(.176, .036),
-              color=Color(1, .55, .25, 1), on_click=lambda: self.donus_bak(True))
-        Dugme(parent=m, text="Gece Tarafına Bak", position=(.092, -.165), scale=(.176, .036),
-              color=dugme_renk, on_click=lambda: self.donus_bak(False))
+        dugme_renk = TEMA_KART
+        Yazi(parent=m, text="GEZEGEN DÖNÜŞÜ", position=(-.195, .022), scale=.76, color=SOLUK)
+        self.btn_donme = Dugme(parent=m, text="Kendi Ekseninde Dönüş: Açık", position=(0, -.026), scale=(.39, .034),
+                               text_size=0.84, color=dugme_renk, on_click=self.donme_ac_kapa)
+        self.sl_donme = Kaydirici(m, -.195, -.092, .39, 0.0, 10.0, 1.0, .25, "Dönüş Hızı", "x", 2)
+        self.sl_aci = Kaydirici(m, -.195, -.162, .39, 0.0, 360.0, 0.0, 1.0, "Dönüş Açısı (gün-gece)", "°", 0)
+        Dugme(parent=m, text="Gündüz Tarafı", position=(-.099, -.232), scale=(.190, .036),
+              text_size=0.84, color=Color(.62, .38, .16, .95), on_click=lambda: self.donus_bak(True))
+        Dugme(parent=m, text="Gece Tarafı", position=(.099, -.232), scale=(.190, .036),
+              text_size=0.84, color=dugme_renk, on_click=lambda: self.donus_bak(False))
 
     def donus_bak(self, gunduz):
         g = self.sag_tik_gezegen
@@ -1586,10 +1843,10 @@ class Uygulama(Entity):
 
             suruklemede = self.yuzey_surukle and (held_keys["left mouse"] or held_keys["right mouse"])
             if suruklemede:
-                # sürükleme arayüz dışında başladıysa devam eder (imleç panele kayarsa kopmaz)
                 dx, dy = self.fare_delta()
                 self.yuzey_yaw -= dx * DONDUR_HIZ * self.kamera_hassasiyet
-                self.yuzey_pitch = max(8.0, min(75.0, self.yuzey_pitch - dy * 160 * self.kamera_hassasiyet))
+                mn_p, mx_p = (-45.0, 55.0) if self.birinci_sahis else (4.0, 72.0)
+                self.yuzey_pitch = max(mn_p, min(mx_p, self.yuzey_pitch - dy * 160 * self.kamera_hassasiyet))
                 self.yuzey_hizala = False
             else:
                 self.fare_onceki = None
@@ -1646,9 +1903,21 @@ class Uygulama(Entity):
 
     def update(self):
         dt = time.dt
+        if self.son_aspect is None or abs(window.aspect_ratio - self.son_aspect) > 0.005:
+            self.arayuz_yerlestir()
+
+        # Ayarlar açıkken genel yazı boyutu kaydırıcısını canlı önizle
+        if self.ayar_menu.enabled and Kaydirici.aktif is self.sl_genel_yazi:
+            genel_yazi_olcegi_uygula(self.sl_genel_yazi.deger)
 
         if self.yuzey_modu and self.astronot:
             sdt = min(dt, 0.05)        # takılma anlarında karakter ışınlanmasın
+            if self.bildirim_t > 0:
+                self.bildirim_t -= sdt
+                if self.bildirim_t <= 0:
+                    self.yuzey_uyari_kart.enabled = False
+            if self.yuzey_motor:
+                self.yuzey_motor.guncelle(sdt, self.astronot.position)
             v = self.hedef_yuzey_gezegen.v
             cekim = v.get("cekimi", YERCEKIMI_TABLOSU.get(v["ad"], 9.81))
             ruzgar = v.get("ruzgar", 10)
@@ -1661,42 +1930,84 @@ class Uygulama(Entity):
             giris_z = (1 if (held_keys["w"] or held_keys["up arrow"]) else 0) - (1 if (held_keys["s"] or held_keys["down arrow"]) else 0)
             giris_x = (1 if (held_keys["d"] or held_keys["right arrow"]) else 0) - (1 if (held_keys["a"] or held_keys["left arrow"]) else 0)
 
-            hareket = Vec3(ileri_x * giris_z + sag_x * giris_x, 0, ileri_z * giris_z + sag_z * giris_x)
-            if hareket.length() > 0:
-                hareket = hareket.normalized()
-                hiz = 7.5 * sdt
-                self.astronot.position += hareket * hiz
-                hedef_aci = math.degrees(math.atan2(hareket.x, hareket.z))
-                self.astronot.rotation_y = self.aci_yaklas(self.astronot.rotation_y, hedef_aci, 1 - math.exp(-sdt * 14))
-
-                self.yurume_zamani += sdt * 10.0
-                aci = math.sin(self.yurume_zamani) * 35.0
-                self.sol_bacak.rotation_x = aci
-                self.sag_bacak.rotation_x = -aci
-                self.sol_kol.rotation_x = -aci * 0.8
-                self.sag_kol.rotation_x = aci * 0.8
+            if self.ucus_modu and self.yuzey_motor and self.yuzey_motor.platform_kok is not None:
+                # ---- UZAY GEMİSİ GİBİ PLATFORM UÇUŞ MODU ----
+                giris_y = (1 if held_keys["space"] else 0) - (1 if (self.shift_basili() or self.ctrl_basili()) else 0)
+                yatay = Vec3(ileri_x * giris_z + sag_x * giris_x, 0, ileri_z * giris_z + sag_z * giris_x)
+                if yatay.length() > 0:
+                    yatay = yatay.normalized()
+                ucus_hiz = 34.0 * sdt
+                dikey_hiz = 16.0 * sdt
+                _, uyari = self.yuzey_motor.platform_ucur(yatay.x * ucus_hiz, giris_y * dikey_hiz, yatay.z * ucus_hiz)
+                if uyari:
+                    self.yuzey_bildirim_goster(f"UYARI: {uyari}", 3.5, TEMA_ALTIN)
+                # Karakter konsolun hemen önünde güverteyle birlikte uçar
+                kp = self.yuzey_motor.konsol_konumu()
+                self.astronot.position = Vec3(kp.x, self.yuzey_motor.platform_kok.y + 0.16, kp.z - 1.2)
+                self.astronot.rotation_y = self.aci_yaklas(self.astronot.rotation_y, -self.yuzey_yaw, 1 - math.exp(-sdt * 10))
+                # Platform üzerindeki numunelerin dünya konumlarını da güncel tut
+                for n in self.numune_nesneleri:
+                    if "yerel_platform" in n:
+                        n["pos"] = self.yuzey_motor.platform_kok.position + n["yerel_platform"]
+                self.konsol_panel.enabled = True
+                self.yh_ipucu.text = f"Uçuş İrtifası: {self.yuzey_motor.platform_kok.y:.1f} m | Konum: ({self.yuzey_motor.platform_kok.x:.0f}, {self.yuzey_motor.platform_kok.z:.0f})"
             else:
-                self.sol_bacak.rotation_x = lerp(self.sol_bacak.rotation_x, 0, sdt * 10)
-                self.sag_bacak.rotation_x = lerp(self.sag_bacak.rotation_x, 0, sdt * 10)
-                self.sol_kol.rotation_x = lerp(self.sol_kol.rotation_x, 0, sdt * 10)
-                self.sag_kol.rotation_x = lerp(self.sag_kol.rotation_x, 0, sdt * 10)
+                # ---- YAYA KEŞİF MODU ----
+                hareket = Vec3(ileri_x * giris_z + sag_x * giris_x, 0, ileri_z * giris_z + sag_z * giris_x)
+                eski_pos = Vec3(self.astronot.position)
+                if hareket.length() > 0:
+                    hareket = hareket.normalized()
+                    hiz = 8.5 * sdt
+                    yeni_pos = eski_pos + hareket * hiz
+                    if self.yuzey_motor:
+                        yeni_pos = self.yuzey_motor.sinirla_ve_carpis(eski_pos, yeni_pos)
+                    self.astronot.x = yeni_pos.x
+                    self.astronot.z = yeni_pos.z
+                    hedef_aci = math.degrees(math.atan2(hareket.x, hareket.z))
+                    self.astronot.rotation_y = self.aci_yaklas(self.astronot.rotation_y, hedef_aci, 1 - math.exp(-sdt * 14))
 
-            if ruzgar > 80:
-                self.astronot.x += (ruzgar / 2000.0) * sdt
+                    self.yurume_zamani += sdt * 10.0
+                    aci = math.sin(self.yurume_zamani) * 35.0
+                    self.sol_bacak.rotation_x = aci
+                    self.sag_bacak.rotation_x = -aci
+                    self.sol_kol.rotation_x = -aci * 0.8
+                    self.sag_kol.rotation_x = aci * 0.8
+                else:
+                    self.sol_bacak.rotation_x = lerp(self.sol_bacak.rotation_x, 0, sdt * 10)
+                    self.sag_bacak.rotation_x = lerp(self.sag_bacak.rotation_x, 0, sdt * 10)
+                    self.sol_kol.rotation_x = lerp(self.sol_kol.rotation_x, 0, sdt * 10)
+                    self.sag_kol.rotation_x = lerp(self.sag_kol.rotation_x, 0, sdt * 10)
 
-            self.astronot.x = max(-120, min(120, self.astronot.x))
-            self.astronot.z = max(-120, min(120, self.astronot.z))
+                if ruzgar > 80 and self.yuzey_motor and not self.yuzey_motor.dunya:
+                    yeni_pos = Vec3(self.astronot.x + (ruzgar / 2400.0) * sdt, self.astronot.y, self.astronot.z)
+                    yeni_pos = self.yuzey_motor.sinirla_ve_carpis(self.astronot.position, yeni_pos)
+                    self.astronot.x = yeni_pos.x
 
-            self.astronot_vy -= cekim * 1.6 * sdt
-            self.astronot.y += self.astronot_vy * sdt
-            if self.astronot.y <= 0.0:
-                self.astronot.y = 0.0
-                self.astronot_vy = 0.0
-                self.yerde_mi = True
+                zemin_y = self.yuzey_motor.yurume_yuksekligi(self.astronot.x, self.astronot.z) if self.yuzey_motor else 0.0
+                self.astronot_vy -= cekim * 1.6 * sdt
+                self.astronot.y += self.astronot_vy * sdt
+                if self.astronot.y <= zemin_y:
+                    self.astronot.y = zemin_y
+                    self.astronot_vy = 0.0
+                    self.yerde_mi = True
 
-            yakin_numune, mesafe = self.en_yakin_numune()
-            if yakin_numune is not None and mesafe <= 5.0:
-                self.yh_ipucu.text = f"[E] tuşuna basarak {yakin_numune['tur']} numunesi topla ({mesafe:.1f}m)"
+                # Kontrol konsoluna yakınlık -> Kontrol Paneli otomatik açılır
+                konsol_d = self.yuzey_motor.konsol_mesafe(self.astronot.position) if self.yuzey_motor else 999.0
+                if konsol_d <= 4.2:
+                    self.konsol_panel.enabled = True
+                    self.kp_baslik.text = "PLATFORM KONTROL PANELİ"
+                    self.kp_metin.text = "[E] Platformu Uzay Gemisi Gibi Uçur | [Q] Yüzeye İn"
+                    self.kp_btn_uc.text = "Uçuşu Başlat (E)"
+                else:
+                    self.konsol_panel.enabled = False
+
+                yakin_numune, mesafe = self.en_yakin_numune()
+                if konsol_d <= 4.2:
+                    self.yh_ipucu.text = "[E] Kontrol Panelini Kullan: Platformu Uçur | [Q] Yüzeye İn"
+                elif yakin_numune is not None and mesafe <= 5.0:
+                    self.yh_ipucu.text = f"[E] tuşuna basarak {yakin_numune['tur']} numunesi topla ({mesafe:.1f}m)"
+                else:
+                    self.yh_ipucu.text = "WASD: Yürü | Platform Konsolu: E (Uçur) | V: 1./3. Şahıs | F: Bayrak | ESC: Yörünge"
 
             t_simdi = time.time()
             for alev, baz_yuk, faz in self.ates_listesi:
@@ -1808,13 +2119,14 @@ class Uygulama(Entity):
                 self.siren_sesi.stop()
                 self.siren_caliyor = False
 
+        sag_panel_sol = (window.aspect_ratio / 2.0 - self.panel_w - 0.02) if self.sag_panel_grup.enabled else 9.0
         for g, t in self.etiketler.items():
             p = g.govde.position
             if (Vec3(*p) - camera.world_position).dot(camera.forward) > 0 and not self.yuzey_modu and not self.gecis_aktif:
                 sp = g.govde.screen_position
                 y_offset = 0.05 + (g.r * 0.015)
                 t.position = (sp[0], sp[1] + y_offset)
-                t.enabled = True
+                t.enabled = (sp[0] < sag_panel_sol) and (abs(sp[1] + y_offset) < 0.42)
             else:
                 t.enabled = False
 
@@ -1827,10 +2139,26 @@ class Uygulama(Entity):
 
 
 if __name__ == "__main__":
+    windows_dpi_ayarla()
+    kayitli_ayar = ayarlari_yukle()
+    mw, mh = ekran_cozunurlugu()
+    tam_ekran = bool(kayitli_ayar.get("tam_ekran", True))
+
     from panda3d.core import loadPrcFileData
     loadPrcFileData("", "framebuffer-multisample 1\nmultisamples 4")
+    if tam_ekran:
+        loadPrcFileData("", f"win-size {mw} {mh}\nwin-origin 0 0\nundecorated 1")
+    else:
+        pw, ph = int(mw * 0.88), int(mh * 0.86)
+        loadPrcFileData("", f"win-size {pw} {ph}\nwin-origin {(mw - pw) // 2} {max(24, (mh - ph) // 2)}")
 
-    app = Ursina(title="Samanyolu 3B Gezegen Laboratuvarı", borderless=False, fullscreen=True)
+    app = Ursina(
+        title="Samanyolu 3B Gezegen Laboratuvarı",
+        borderless=tam_ekran,
+        fullscreen=False,
+        size=(mw, mh) if tam_ekran else (int(mw * 0.88), int(mh * 0.86)),
+    )
+    ekran_modu_uygula(tam_ekran)
 
     try:
         from panda3d.core import AntialiasAttrib
