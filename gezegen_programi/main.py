@@ -22,6 +22,7 @@ from ursina import (Button, Entity, Mesh, Texture, Text, Ursina, Vec2, Vec3, app
 from ursina.color import Color
 from ursina.prefabs.input_field import InputField
 
+import astrobiyoloji
 import bilgiler
 import dokular
 import gezegenler
@@ -147,6 +148,7 @@ def turk_bayragi_doku():
 
 
 DOSYA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ozel_gezegenler.json")
+LAB_DOSYA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "laboratuvar_gezegenler.json")
 HIZLAR = [0.25, 1, 4, 16, 64]          # 1 gerçek saniye = 30 gün x hız
 RENKLER = {"Pembe": "#ff7ac8", "Mavi": "#4f9bff", "Turkuaz": "#4de1d2", "Yeşil": "#5fd07a",
            "Sarı": "#ffd36b", "Turuncu": "#ff9a4d", "Kırmızı": "#e0453a", "Mor": "#a77bff",
@@ -219,9 +221,9 @@ def bicim(v):
     return f"{v:.2f}" if abs(v) < 10 else f"{v:.1f}"
 
 
-def ozel_yukle():
+def ozel_yukle(yol=DOSYA):
     try:
-        with open(DOSYA, encoding="utf-8") as f:
+        with open(yol, encoding="utf-8") as f:
             return json.load(f)
     except (OSError, ValueError):
         return []
@@ -238,10 +240,11 @@ class Uygulama(Entity):
         sahne_kur()
 
         # ---------- MODEL ----------
+        self.lab_modu = False
         self.gezegenler, self.etiketler = [], {}
         for v in gezegenler.yukle():
             self.ekle(v)
-        for v in ozel_yukle():
+        for v in ozel_yukle(DOSYA):
             self.ekle(v, True)
 
         self.secili = None
@@ -493,15 +496,83 @@ class Uygulama(Entity):
         return g
 
     def kaydet(self):
+        yol = LAB_DOSYA if self.lab_modu else DOSYA
         try:
-            with open(DOSYA, "w", encoding="utf-8") as f:
-                json.dump([g.v for g in self.gezegenler if g.ozel], f, ensure_ascii=False)
+            with open(yol, "w", encoding="utf-8") as f:
+                json.dump([g.v for g in self.gezegenler if g.ozel], f, ensure_ascii=False, indent=2)
         except OSError:
             pass
 
     @property
     def dmax(self):
-        return max(g.d for g in self.gezegenler)
+        return max((g.d for g in self.gezegenler), default=16.0)
+
+    def _sahneyi_temizle(self):
+        """Mevcut sahnedeki tüm gezegen, uydu ve etiketleri güvenle temizler (Güneş kalır)."""
+        self.secili = None
+        self.sag_tik_gezegen = None
+        self.sag_tik_menu.enabled = False
+        self.dunya_ref = None
+        self.olusum_aktif = False
+        for m in self.goktaslari:
+            destroy(m)
+        self.goktaslari.clear()
+        for g in self.gezegenler:
+            for u in getattr(g, "uydular", ()):
+                et = self.etiketler.pop(u, None)
+                if et:
+                    destroy(et)
+            et = self.etiketler.pop(g, None)
+            if et:
+                destroy(et)
+            g.sil()
+        self.gezegenler.clear()
+
+    def laboratuvar_gecis(self):
+        """Güneş Sistemi ile sıfırdan Yeni Laboratuvar sayfası arasında geçiş yapar."""
+        if self.yuzey_modu or self.gecis_aktif:
+            return
+        self.kaydet()
+        self.form_kapat()
+        self._sahneyi_temizle()
+        self.lab_modu = not self.lab_modu
+
+        if self.lab_modu:
+            for v in ozel_yukle(LAB_DOSYA):
+                self.ekle(v, True)
+            self.btn_lab.text = "Güneş Sistemi"
+            self.btn_lab.color = Color(.18, .38, .58, .95)
+            self.btn_lab_temizle.enabled = True
+        else:
+            for v in gezegenler.yukle():
+                self.ekle(v)
+            for v in ozel_yukle(DOSYA):
+                self.ekle(v, True)
+            self.dunya_ref = next((g for g in self.gezegenler if g.v["ad"] == "Dünya"), None)
+            self.btn_lab.text = "Yeni Laboratuvar"
+            self.btn_lab.color = Color(.24, .32, .52, .95)
+            self.btn_lab_temizle.enabled = False
+
+        self.sec(None, True)
+        self.gorunumu_sifirla()
+        self._lab_bos_durum_guncelle()
+
+    def laboratuvar_temizle(self):
+        """Yeni Laboratuvar sayfasındaki tüm gezegenleri silip sıfır sayfa açar."""
+        if not self.lab_modu or self.yuzey_modu or self.gecis_aktif:
+            return
+        self._sahneyi_temizle()
+        self.kaydet()
+        self.sec(None, True)
+        self.gorunumu_sifirla()
+        self._lab_bos_durum_guncelle()
+
+    def _lab_bos_durum_guncelle(self):
+        if hasattr(self, "lab_bos_kart"):
+            self.lab_bos_kart.enabled = bool(
+                self.lab_modu and len(self.gezegenler) == 0
+                and not self.yuzey_modu and not self.gecis_aktif and not self.form.enabled
+            )
 
     # ================= arayüz kurulumu (Universe Sandbox 2 tarzı yüzen HUD) =================
     def panel_kur(self):
@@ -550,11 +621,25 @@ class Uygulama(Entity):
         self.btn_hizli = Dugme(parent=self.zaman_kapsul, text="+", position=(.104, 0), scale=(.034, .036),
                                text_size=0.95, color=TEMA_KART, on_click=lambda: self.hiz_degis(1))
 
-        # Alt-sol yüzen araç kapsülü
-        self.sol_kapsul = Entity(parent=ui, position=(-.65, -.448, 0))
-        yuzen_kart(self.sol_kapsul, .180, .054, vurgu=TEMA_YESIL, z=0.95)
-        self.btn_yeni = Dugme(parent=self.sol_kapsul, text="+ Yeni Gezegen", position=(0, 0), scale=(.158, .036),
-                              text_size=0.86, color=Color(.14, .44, .34, .95), on_click=self.form_ac)
+        # Alt-sol yüzen araç kapsülü (+ Yeni Gezegen + Yeni Laboratuvar + Temizle)
+        self.sol_kapsul = Entity(parent=ui, position=(-.55, -.448, 0))
+        self.sol_kapsul_bg = yuzen_kart(self.sol_kapsul, .435, .054, vurgu=TEMA_YESIL, z=0.95)
+        self.btn_yeni = Dugme(parent=self.sol_kapsul, text="+ Yeni Gezegen", position=(-.134, 0), scale=(.146, .036),
+                              text_size=0.80, color=Color(.14, .46, .34, .95), on_click=self.form_ac)
+        self.btn_lab = Dugme(parent=self.sol_kapsul, text="Yeni Laboratuvar", position=(.024, 0), scale=(.152, .036),
+                             text_size=0.80, color=Color(.24, .32, .52, .95), on_click=self.laboratuvar_gecis)
+        self.btn_lab_temizle = Dugme(parent=self.sol_kapsul, text="Sıfırla", position=(.152, 0), scale=(.086, .036),
+                                     text_size=0.78, color=Color(.52, .20, .24, .95), on_click=self.laboratuvar_temizle,
+                                     enabled=False)
+
+        # Boş Yeni Laboratuvar karşılama kartı
+        self.lab_bos_kart = Entity(parent=camera.ui, position=(-.12, -.16, 0), enabled=False)
+        yuzen_kart(self.lab_bos_kart, .56, .16, vurgu=TEMA_YESIL, z=0.95)
+        Yazi(parent=self.lab_bos_kart, text="YENİ GEZEGEN LABORATUVARI", origin=(0, 0),
+             position=(0, .042), scale=1.02, color=TEMA_YESIL)
+        Yazi(parent=self.lab_bos_kart,
+             text="Sıfırdan kendi yıldız sisteminizi kurabilirsiniz.\nSol alttaki '+ Yeni Gezegen' düğmesiyle ilk gezegeninizi oluşturun.",
+             origin=(0, 0), position=(0, -.022), scale=0.78, color=YAZI)
 
         # Alt-sağ kompakt kısayol ipucu
         self.alt_ipucu = Yazi(parent=ui, text="Sol: Döndür | Sağ: Menü/Kaydır | R: Sıfırla | F11: Ekran",
@@ -605,7 +690,7 @@ class Uygulama(Entity):
 
         # Alt yüzen kapsüller
         self.zaman_kapsul.position = (0.0, -.448, 0)
-        self.sol_kapsul.position = (sol + 0.108, -.448, 0)
+        self.sol_kapsul.position = (sol + 0.236, -.448, 0)
         self.alt_ipucu.position = (sag - 0.020, -.452, 0)
 
         # Yüzey HUD kartı
@@ -665,32 +750,513 @@ class Uygulama(Entity):
 
     def form_kur(self):
         f = self.form = Entity(parent=camera.ui, enabled=False, z=-2)
-        panel_cerceve(f, .80, .82, baslik="GEZEGEN OLUŞTURUCU", vurgu=TEMA_YESIL, kapat=self.form_kapat, z=1)
+        panel_cerceve(f, 1.22, .90, baslik="GEZEGEN & ASTROBİYOLOJİ LABORATUVARI", vurgu=TEMA_YESIL, kapat=self.form_kapat, z=1)
 
-        Yazi(parent=f, text="TEMEL ÖZELLİKLER", position=(-.36, .31), scale=0.85, color=TEMA_ALTIN)
+        # ---- ÜST ORTAK SATIR: AD & TÜR ŞABLONU ----
+        self.ad_giris = InputField(parent=f, default_value="Aether-7", position=(-.445, .346), scale=(.26, .032), character_limit=18)
+        self.tur_listesi = ["Dünya Benzeri", "Kayalık", "Okyanus", "Çöl", "Buz", "Lav", "Gaz devi", "Buz devi", "Manuel"]
+        self.tur = dongu_dugme(f, "Tür: ", self.tur_listesi, -.080, .346, .43)
+        Entity(parent=f, model="quad", color=TEMA_KENAR, scale=(.72, .0016), position=(-.215, .316, .2))
 
-        self.ad_giris = InputField(parent=f, default_value="Aether-7", position=(-.23, .245), scale=(.26, .036), character_limit=18)
-        self.tur = dongu_dugme(f, "Tür: ", ["Kayalık", "Gaz devi", "Buz", "Lav"], -.23, .19, .26)
-        self.renk = dongu_dugme(f, "Renk: ", list(RENKLER), -.23, .14, .26)
-        self.halka = dongu_dugme(f, "Halka: ", ["Yok", "Var"], -.23, .09, .26)
+        self._halka_listesi = ["Yok", "Parlak Buz", "İnce Kaya", "Koyu Karbon"]
+        self._uydu_listesi = ["0", "1", "2", "3", "4"]
+        self._atm_listesi = ["Oksijen-Azot", "CO2 Sera", "Azot-Metan", "Hidrojen-Helyum", "Kükürt/Volkanik", "Amonyak-Azot", "Yok"]
 
-        self.cap = Kaydirici(f, -.36, .01, .28, 1000, 150000, 12000, 100, "Çap", "km", 0)
-        self.kutle = Kaydirici(f, -.36, -.065, .28, 0.1, 10.0, 1.2, 0.1, "Kütle (Dünya)", "x", 1)
-        self.cekimi = Kaydirici(f, -.36, -.14, .28, 1, 30, 11, 1, "Yerçekimi", "m/s²", 0)
+        # ---- 1) TEMEL GÖRÜNÜM GRUBU (Gelişmiş Parametreler kapalıyken) ----
+        self.temel_grup = Entity(parent=f, enabled=True)
+        Yazi(parent=self.temel_grup, text="TEMEL FİZİK & JEOLOJİ", position=(-.575, .292), scale=0.75, color=TEMA_ALTIN)
+        self.halka = dongu_dugme(self.temel_grup, "Halka: ", self._halka_listesi, -.492, .244, .165)
+        self.uydu_say = dongu_dugme(self.temel_grup, "Uydu: ", self._uydu_listesi, -.320, .244, .160)
+        self.cap = Kaydirici(self.temel_grup, -.575, .155, .335, 1500, 140000, 12800, 200, "Çap", "km", 0)
+        self.yogunluk = Kaydirici(self.temel_grup, -.575, .052, .335, 0.5, 13.5, 5.5, 0.1, "Yoğunluk", "g/cm³", 1)
+        self.yas = Kaydirici(self.temel_grup, -.575, -.051, .335, 0.1, 13.0, 4.5, 0.1, "Gezegen Yaşı", "Mlyr", 1)
+        self.t_ova = Kaydirici(self.temel_grup, -.575, -.154, .335, 25, 90, 72, 1, "Düzlük / Ova Oranı", "%", 0, renk=TEMA_YESIL)
 
-        Yazi(parent=f, text="ATMOSFER VE İKLİM", position=(.06, .31), scale=0.85, color=TEMA_VURGU)
-        self.yas = Kaydirici(f, .06, .24, .28, 0.1, 13.0, 4.5, 0.1, "Yaş", "Mlyr", 1)
-        self.atm_var = dongu_dugme(f, "Atmosfer: ", ["Var", "Yok"], .20, .17, .28)
-        self.sicak = Kaydirici(f, .06, .09, .28, -200, 500, 15, 1, "Ort. Sıcaklık", "°C", 0)
-        self.ruzgar = Kaydirici(f, .06, .015, .28, 0, 500, 40, 1, "Rüzgar Hızı", "km/h", 0)
-        self.yogunluk = Kaydirici(f, .06, -.06, .28, 0.5, 15.0, 5.5, 0.1, "Yoğunluk", "g/cm³", 1)
+        Yazi(parent=self.temel_grup, text="ATMOSFER & İKLİM", position=(-.195, .292), scale=0.75, color=TEMA_VURGU)
+        self.atm_tip = dongu_dugme(self.temel_grup, "Atm: ", self._atm_listesi, -.027, .244, .335)
+        self.manyetik = dongu_dugme(self.temel_grup, "Manyetik: ", ["Güçlü", "Zayıf", "Yok"], -.027, .196, .335)
+        self.su_orani = Kaydirici(self.temel_grup, -.195, .122, .335, 0, 100, 68, 1, "Su / Okyanus", "%", 0)
+        self.sicak = Kaydirici(self.temel_grup, -.195, .030, .335, -220, 480, 16, 1, "Ort. Sıcaklık", "°C", 0)
+        self.basinc = Kaydirici(self.temel_grup, -.195, -.062, .335, 0.0, 90.0, 1.0, 0.1, "Yüzey Basıncı", "bar", 1)
+        self.ruzgar = Kaydirici(self.temel_grup, -.195, -.154, .335, 0, 500, 35, 5, "Rüzgâr Hızı", "km/s", 0)
+        Yazi(parent=self.temel_grup,
+             text="Universe Sandbox mühendislik modu (iç yapı, sera, yörünge basıklığı, rölyef, 28 ayar) için aşağıdaki düğmeyi açın.",
+             position=(-.575, -.228), scale=0.60, color=SOLUK)
 
-        Dugme(parent=f, text="Göktaşı Çarpışmasıyla Oluştur", position=(-.13, -.29), scale=(.32, .044),
-              text_size=0.88, color=Color(.16, .52, .40, .95), on_click=self.olustur)
-        Dugme(parent=f, text="Seçiliyi Sil", position=(.12, -.29), scale=(.14, .044),
-              text_size=0.88, color=Color(.58, .18, .22, .95), on_click=self.sil)
-        Dugme(parent=f, text="Kapat", position=(.28, -.29), scale=(.13, .044),
-              text_size=0.88, color=TEMA_KART, on_click=self.form_kapat)
+        # ---- 2) 4 SEKMELİ UNIVERSE SANDBOX GELİŞMİŞ MÜHENDİSLİK PANELİ (28 Parametre) ----
+        self.gelismis_acik = False
+        self.gelismis_grup = Entity(parent=f, enabled=False)
+        sekme_adlari = ["1. İç Yapı & Fizik", "2. Atmosfer & İklim", "3. Yörünge & Dönüş", "4. Jeoloji & Arazi"]
+        self.sekme_butonlar = []
+        self.sekme_gruplari = []
+        self.aktif_sekme = 0
+        for s_i, s_ad in enumerate(sekme_adlari):
+            bx = -.488 + s_i * .182
+            sb = Dugme(parent=self.gelismis_grup, text=s_ad, position=(bx, .282), scale=(.174, .034),
+                       text_size=0.72, color=TEMA_KART, on_click=lambda idx=s_i: self.form_sekme_sec(idx))
+            sb._vurgu = Entity(parent=sb, model="quad", color=TEMA_VURGU, scale=(0.92, 0.09),
+                               position=(0, -0.45, -0.05), enabled=False)
+            self.sekme_butonlar.append(sb)
+            sg = Entity(parent=self.gelismis_grup, enabled=(s_i == 0))
+            self.sekme_gruplari.append(sg)
+
+        # SEKME 1: İÇ YAPI & KOMPOZİSYON FİZİĞİ
+        s0 = self.sekme_gruplari[0]
+        self.g_cap = Kaydirici(s0, -.575, .176, .340, 1500, 140000, 12800, 200, "Gezegen Çapı", "km", 0)
+        self.g_yog_mod = dongu_dugme(s0, "Yoğunluk: ", ["İç Yapıdan Otomatik", "Manuel Yoğunluk"], -.405, .092, .340)
+        self.g_yogunluk = Kaydirici(s0, -.575, -.002, .340, 0.5, 13.5, 5.5, 0.1, "Ort. Yoğunluk", "g/cm³", 2)
+        self.g_yas = Kaydirici(s0, -.575, -.110, .340, 0.1, 13.0, 4.5, 0.1, "Gezegen Yaşı", "Mlyr", 1)
+
+        self.g_demir = Kaydirici(s0, -.195, .176, .340, 0, 85, 32, 1, "Demir Çekirdek", "%", 0, renk=Color(.90, .54, .32, 1))
+        self.g_silikat = Kaydirici(s0, -.195, .074, .340, 0, 100, 68, 1, "Silikat Manto", "%", 0, renk=Color(.78, .68, .50, 1))
+        self.g_buz = Kaydirici(s0, -.195, -.028, .340, 0, 90, 0, 1, "Yüksek Basınçlı Buz/Su", "%", 0, renk=Color(.46, .82, .98, 1))
+        self.g_gaz = Kaydirici(s0, -.195, -.130, .340, 0, 95, 0, 1, "H / He Gaz Zarfı", "%", 0, renk=Color(.74, .60, .96, 1))
+        self.ic_yapi_ozet = Yazi(parent=s0, text=" ", position=(-.575, -.212), scale=0.65, color=TEMA_ALTIN)
+
+        # SEKME 2: ATMOSFER, SERA & RADYASYON
+        s1 = self.sekme_gruplari[1]
+        self.g_atm_tip = dongu_dugme(s1, "Bileşim: ", self._atm_listesi, -.405, .195, .340)
+        self.g_basinc = Kaydirici(s1, -.575, .090, .340, 0.0, 90.0, 1.0, 0.1, "Yüzey Basıncı", "bar", 1)
+        self.g_sicak = Kaydirici(s1, -.575, -.015, .340, -220, 480, 16, 1, "Ort. Yüzey Sıcaklığı", "°C", 0)
+        self.g_sera = Kaydirici(s1, -.575, -.120, .340, 0.0, 5.0, 1.0, 0.1, "Sera Gazı Etkisi", "x", 1, renk=Color(.96, .66, .34, 1))
+
+        self.g_bulut = Kaydirici(s1, -.195, .176, .340, 0, 100, 52, 1, "Bulut Örtüsü", "%", 0)
+        self.g_ozon = Kaydirici(s1, -.195, .074, .340, 0, 100, 65, 1, "Ozon / UV Kalkanı", "%", 0, renk=TEMA_YESIL)
+        self.g_ruzgar = Kaydirici(s1, -.195, -.028, .340, 0, 500, 35, 5, "Rüzgâr / Jet Hızı", "km/s", 0)
+        self.g_isik = Kaydirici(s1, -.195, -.130, .340, 0.1, 3.5, 1.0, 0.1, "Yıldız Radyasyonu (Akı)", "x", 1, renk=TEMA_ALTIN)
+        self.atm_ozet = Yazi(parent=s1, text=" ", position=(-.575, -.212), scale=0.65, color=TEMA_VURGU)
+
+        # SEKME 3: YÖRÜNGE, DÖNÜŞ & MANYETOSFER
+        s2 = self.sekme_gruplari[2]
+        self.g_donus_tip = dongu_dugme(s2, "Dönüş: ", ["Düz", "Ters", "Gelgit Kilitli"], -.405, .195, .340)
+        self.g_donme = Kaydirici(s2, -.575, .090, .340, 2, 720, 24, 2, "Gün Uzunluğu", "saat", 0)
+        self.g_egim = Kaydirici(s2, -.575, -.015, .340, 0, 98, 23, 1, "Eksen Eğikliği", "°", 0)
+        self.g_eksantrik = Kaydirici(s2, -.575, -.120, .340, 0.00, 0.60, 0.02, 0.02, "Yörünge Basıklığı (e)", "", 2)
+
+        self.g_halka = dongu_dugme(s2, "Halka: ", self._halka_listesi, -.025, .195, .340)
+        self.g_uydu = dongu_dugme(s2, "Doğal Uydu: ", self._uydu_listesi, -.025, .122, .340)
+        self.g_manyetik_g = Kaydirici(s2, -.195, .022, .340, 0.0, 8.0, 0.6, 0.1, "Manyetosfer Gücü", "Gauss", 1, renk=TEMA_YESIL)
+        self.yorunge_ozet = Yazi(parent=s2, text=" ", position=(-.195, -.080), scale=0.65, color=TEMA_YESIL)
+
+        # SEKME 4: JEOLOJİ, YÜZEY & HİPSOMETRİK ARAZİ (OVA / SIRADAĞ)
+        s3 = self.sekme_gruplari[3]
+        self.g_kimya = dongu_dugme(s3, "Kabuk: ", astrobiyoloji.YUZEY_KIMYALARI, -.405, .195, .340)
+        self.g_su = Kaydirici(s3, -.575, .090, .340, 0, 100, 68, 1, "Okyanus / Sıvı Örtüsü", "%", 0)
+        self.g_ova = Kaydirici(s3, -.575, -.015, .340, 25, 90, 72, 1, "Geniş Ova & Düzlük Oranı", "%", 0, renk=TEMA_YESIL)
+        self.g_rolyef = Kaydirici(s3, -.575, -.120, .340, 0.2, 2.5, 1.0, 0.1, "Sıradağ Rölyef Yüksekliği", "x", 1, renk=TEMA_ALTIN)
+
+        self.g_ic_isi = Kaydirici(s3, -.195, .176, .340, 0.0, 3.0, 1.0, 0.1, "Tektonik İç Isı Akısı", "x", 1, renk=Color(.96, .54, .28, 1))
+        self.g_krater = Kaydirici(s3, -.195, .074, .340, 0.0, 2.5, 0.8, 0.1, "Çarpma Krater Yoğunluğu", "x", 1)
+        self.g_albedo = Kaydirici(s3, -.195, -.028, .340, 5, 92, 30, 1, "Yüzey Albedosu (Yansıtma)", "%", 0)
+        self.jeoloji_ozet = Yazi(parent=s3, text=" ", position=(-.195, -.118), scale=0.64, color=TEMA_YESIL)
+
+        self.form_sekme_sec(0)
+
+        # ---- SAĞ SÜTUN: CANLI FİZİK, ESI & 120 TÜR ASTROBİYOLOJİ ÖNİZLEME ----
+        self.oniz_kart = Entity(parent=f, position=(.380, .034, 0.3))
+        yuzen_kart(self.oniz_kart, .41, .68, vurgu=TEMA_YESIL, z=0.2)
+        Yazi(parent=f, text="CANLI ASTROBİYOLOJİ ÖNİZLEME", position=(.192, .350), scale=0.71, color=TEMA_YESIL)
+        self.oniz_renk_kare = Entity(parent=f, model="quad", color=hx("#4a94e8"), scale=(.015, .015), position=(.200, .308, -.02))
+        self.oniz_sinif = Yazi(parent=f, text="Sınıf: Dünya Benzeri", position=(.215, .316), scale=0.69, color=TEMA_ALTIN)
+        self.oniz_esi = Yazi(parent=f, text="ESI: %98", position=(.192, .282), scale=0.67, color=TEMA_VURGU)
+        self.oniz_fizik = Yazi(parent=f, text=" ", position=(.192, .248), scale=0.64, color=YAZI)
+        self.oniz_skor_yazi = Yazi(parent=f, text="YAŞANABİLİRLİK: %0", position=(.192, .172), scale=0.74, color=TEMA_ALTIN)
+        Entity(parent=f, model="quad", color=Color(.08, .11, .18, .95), scale=(.366, .015),
+               origin=(-.5, 0), position=(.192, .140, -.01))
+        self.oniz_bar = Entity(parent=f, model="quad", color=TEMA_YESIL, scale=(.20, .015),
+                               origin=(-.5, 0), position=(.192, .140, -.02))
+        self.oniz_seviye = Yazi(parent=f, text=" ", position=(.192, .114), scale=0.66, color=TEMA_VURGU)
+        self.oniz_canli = Yazi(parent=f, text=" ", position=(.192, .040), scale=0.62, color=SOLUK)
+
+        self._son_tur_idx = self.tur.sec
+        self._son_kompozisyon = (32.0, 68.0, 0.0, 0.0)
+        self._son_oniz_imza = None
+
+        # ---- ALTTA GELİŞMİŞ PARAMETRELER ANAHTARI + EYLEM DÜĞMELERİ ----
+        self.btn_gelismis = Dugme(
+            parent=f, text="Gelişmiş Parametreler: Kapalı  (28 Mühendislik Ayarı -> Manuel Mod)",
+            position=(-.215, -.312), scale=(.72, .036), text_size=0.76,
+            color=Color(.12, .16, .24, .95), on_click=self.gelismis_parametre_degistir,
+        )
+        Dugme(parent=f, text="Göktaşı Çarpışmasıyla Oluştur", position=(-.36, -.382), scale=(.34, .042),
+              text_size=0.84, color=Color(.14, .52, .38, .95), on_click=self.olustur)
+        Dugme(parent=f, text="Rastgele Yaşam Dünyası", position=(-.01, -.382), scale=(.27, .042),
+              text_size=0.82, color=Color(.18, .38, .58, .95), on_click=self.form_rastgele_yasanabilir)
+        Dugme(parent=f, text="Seçiliyi Sil", position=(.24, -.382), scale=(.15, .042),
+              text_size=0.84, color=Color(.58, .18, .22, .95), on_click=self.sil)
+        Dugme(parent=f, text="Kapat", position=(.45, -.382), scale=(.15, .042),
+              text_size=0.84, color=TEMA_KART, on_click=self.form_kapat)
+
+    def form_sekme_sec(self, idx):
+        self.aktif_sekme = idx % len(self.sekme_gruplari)
+        Kaydirici.aktif = None
+        for i, (sb, sg) in enumerate(zip(self.sekme_butonlar, self.sekme_gruplari)):
+            aktif = (i == self.aktif_sekme)
+            sg.enabled = aktif
+            sb.color = Color(.16, .42, .56, .98) if aktif else TEMA_KART
+            sb._vurgu.enabled = aktif
+
+    def _temelden_gelismise_aktar(self):
+        self.g_cap.ata(self.cap.deger)
+        self.g_yogunluk.ata(self.yogunluk.deger)
+        self.g_yas.ata(self.yas.deger)
+        self.g_ova.ata(self.t_ova.deger)
+        self.g_su.ata(self.su_orani.deger)
+        self.g_sicak.ata(self.sicak.deger)
+        self.g_basinc.ata(self.basinc.deger)
+        self.g_ruzgar.ata(self.ruzgar.deger)
+        self.g_atm_tip.ata(self.atm_tip.sec)
+        self.g_halka.ata(self.halka.sec)
+        self.g_uydu.ata(self.uydu_say.sec)
+        mag_map = {0: 0.6, 1: 0.15, 2: 0.0}
+        self.g_manyetik_g.ata(mag_map.get(self.manyetik.sec, 0.6))
+
+    def _gelismisten_temele_aktar(self):
+        self.cap.ata(self.g_cap.deger)
+        self.yogunluk.ata(self.g_yogunluk.deger)
+        self.yas.ata(self.g_yas.deger)
+        self.t_ova.ata(self.g_ova.deger)
+        self.su_orani.ata(self.g_su.deger)
+        self.sicak.ata(self.g_sicak.deger)
+        self.basinc.ata(self.g_basinc.deger)
+        self.ruzgar.ata(self.g_ruzgar.deger)
+        self.atm_tip.ata(self.g_atm_tip.sec)
+        self.halka.ata(self.g_halka.sec)
+        self.uydu_say.ata(self.g_uydu.sec)
+        mg = float(self.g_manyetik_g.deger)
+        self.manyetik.ata(0 if mg >= 0.45 else (1 if mg >= 0.08 else 2))
+
+    def gelismis_parametre_degistir(self):
+        """Gelişmiş Parametreler açıldığında 4 sekmeli 28 ayar görünür ve Tür otomatik 'Manuel' olur."""
+        Kaydirici.aktif = None
+        self.gelismis_acik = not self.gelismis_acik
+        manuel_idx = self.tur_listesi.index("Manuel")
+        if self.gelismis_acik:
+            self._temelden_gelismise_aktar()
+            self.temel_grup.enabled = False
+            self.gelismis_grup.enabled = True
+            self.tur.ata(manuel_idx)
+            self._son_tur_idx = manuel_idx
+            self.btn_gelismis.text = "Gelişmiş Parametreler: Açık  (4 Sekme / 28 Ayar - Manuel Mod Aktif)"
+            self.btn_gelismis.color = Color(.14, .40, .34, .96)
+        else:
+            self._gelismisten_temele_aktar()
+            self.gelismis_grup.enabled = False
+            self.temel_grup.enabled = True
+            if self.tur.sec == manuel_idx:
+                self.tur.ata(0)
+                self._son_tur_idx = 0
+            self.btn_gelismis.text = "Gelişmiş Parametreler: Kapalı  (28 Mühendislik Ayarı -> Manuel Mod)"
+            self.btn_gelismis.color = Color(.12, .16, .24, .95)
+        self._son_oniz_imza = None
+        self.form_onizle()
+
+    def _sablon_degerleri_uygula(self, d):
+        """28 parametreli sözlüğü hem gelişmiş sekmelere hem temel görünüme uygular."""
+        self.g_cap.ata(d["cap"])
+        self.g_demir.ata(d["demir"])
+        self.g_silikat.ata(d["silikat"])
+        self.g_buz.ata(d["buz"])
+        self.g_gaz.ata(d["gaz"])
+        self.g_yog_mod.ata(d.get("yog_mod", 0))
+        self.g_yogunluk.ata(d["yog"])
+        self._son_kompozisyon = (float(self.g_demir.deger), float(self.g_silikat.deger), float(self.g_buz.deger), float(self.g_gaz.deger))
+        self.g_yas.ata(d["yas"])
+        self.g_atm_tip.ata(d["atm_i"])
+        self.g_basinc.ata(d["bas"])
+        self.g_sicak.ata(d["sic"])
+        self.g_sera.ata(d["sera"])
+        self.g_bulut.ata(d["bulut"])
+        self.g_ozon.ata(d["ozon"])
+        self.g_ruzgar.ata(d["ruz"])
+        self.g_isik.ata(d["isik"])
+        self.g_donus_tip.ata(d["donus_i"])
+        self.g_donme.ata(d["donme"])
+        self.g_egim.ata(d["egim"])
+        self.g_eksantrik.ata(d["eks"])
+        self.g_halka.ata(d.get("halka_i", 0))
+        self.g_uydu.ata(d.get("uydu_i", 0))
+        self.g_manyetik_g.ata(d["mag_g"])
+        self.g_kimya.ata(d["kim_i"])
+        self.g_su.ata(d["su"])
+        self.g_ova.ata(d["ova"])
+        self.g_rolyef.ata(d["rolyef"])
+        self.g_ic_isi.ata(d["ic_isi"])
+        self.g_krater.ata(d["krater"])
+        self.g_albedo.ata(d["albedo"])
+        self._gelismisten_temele_aktar()
+
+    def _tur_varsayilan_uygula(self, tur):
+        """Hazır bir tür seçildiğinde 28 parametrenin tamamına gerçekçi bilimsel şablon uygular."""
+        if tur == "Manuel":
+            if not self.gelismis_acik:
+                self._temelden_gelismise_aktar()
+                self.gelismis_acik = True
+                self.temel_grup.enabled = False
+                self.gelismis_grup.enabled = True
+                self.btn_gelismis.text = "Gelişmiş Parametreler: Açık  (4 Sekme / 28 Ayar - Manuel Mod Aktif)"
+                self.btn_gelismis.color = Color(.14, .40, .34, .96)
+            return
+        sablon = {
+            "Dünya Benzeri": dict(cap=12800, demir=32, silikat=67, buz=1, gaz=0, yog=5.51, yog_mod=1, yas=4.5,
+                                  atm_i=0, bas=1.0, sic=16, sera=1.0, bulut=54, ozon=68, ruz=30, isik=1.0,
+                                  donus_i=0, donme=24, egim=23, eks=0.02, halka_i=0, uydu_i=1, mag_g=0.6,
+                                  kim_i=0, su=68, ova=72, rolyef=1.0, ic_isi=1.0, krater=0.3, albedo=30),
+            "Kayalık":       dict(cap=7600, demir=36, silikat=64, buz=0, gaz=0, yog=5.10, yog_mod=0, yas=4.3,
+                                  atm_i=6, bas=0.0, sic=-30, sera=0.0, bulut=0, ozon=0, ruz=0, isik=1.3,
+                                  donus_i=0, donme=160, egim=4, eks=0.14, halka_i=0, uydu_i=0, mag_g=0.05,
+                                  kim_i=0, su=0, ova=68, rolyef=1.1, ic_isi=0.2, krater=1.8, albedo=14),
+            "Okyanus":       dict(cap=15800, demir=22, silikat=50, buz=28, gaz=0, yog=4.45, yog_mod=1, yas=4.1,
+                                  atm_i=0, bas=1.8, sic=22, sera=1.3, bulut=72, ozon=75, ruz=60, isik=1.1,
+                                  donus_i=0, donme=18, egim=14, eks=0.03, halka_i=0, uydu_i=2, mag_g=0.9,
+                                  kim_i=2, su=94, ova=78, rolyef=0.7, ic_isi=1.1, krater=0.1, albedo=26),
+            "Çöl":           dict(cap=11200, demir=28, silikat=72, buz=0, gaz=0, yog=4.95, yog_mod=0, yas=4.6,
+                                  atm_i=1, bas=0.7, sic=42, sera=1.6, bulut=14, ozon=22, ruz=90, isik=1.3,
+                                  donus_i=0, donme=26, egim=25, eks=0.08, halka_i=0, uydu_i=1, mag_g=0.18,
+                                  kim_i=1, su=8, ova=76, rolyef=0.9, ic_isi=0.5, krater=0.9, albedo=25),
+            "Buz":           dict(cap=9600, demir=12, silikat=34, buz=54, gaz=0, yog=2.65, yog_mod=0, yas=4.5,
+                                  atm_i=2, bas=1.2, sic=-138, sera=0.8, bulut=45, ozon=18, ruz=38, isik=0.3,
+                                  donus_i=0, donme=38, egim=12, eks=0.06, halka_i=1, uydu_i=1, mag_g=0.22,
+                                  kim_i=2, su=58, ova=75, rolyef=0.8, ic_isi=1.4, krater=0.9, albedo=68),
+            "Lav":           dict(cap=11000, demir=48, silikat=52, buz=0, gaz=0, yog=6.15, yog_mod=1, yas=1.1,
+                                  atm_i=4, bas=4.5, sic=220, sera=3.2, bulut=64, ozon=5, ruz=115, isik=2.3,
+                                  donus_i=2, donme=48, egim=6, eks=0.18, halka_i=2, uydu_i=0, mag_g=0.4,
+                                  kim_i=4, su=4, ova=64, rolyef=1.4, ic_isi=2.6, krater=0.4, albedo=12),
+            "Gaz devi":      dict(cap=98000, demir=3, silikat=7, buz=10, gaz=80, yog=1.25, yog_mod=1, yas=4.5,
+                                  atm_i=3, bas=18.0, sic=-95, sera=1.8, bulut=92, ozon=15, ruz=280, isik=0.4,
+                                  donus_i=0, donme=10, egim=3, eks=0.05, halka_i=1, uydu_i=4, mag_g=4.2,
+                                  kim_i=0, su=0, ova=75, rolyef=1.0, ic_isi=1.8, krater=0.0, albedo=52),
+            "Buz devi":      dict(cap=49000, demir=4, silikat=16, buz=58, gaz=22, yog=1.62, yog_mod=1, yas=4.5,
+                                  atm_i=3, bas=10.0, sic=-185, sera=1.2, bulut=80, ozon=10, ruz=240, isik=0.2,
+                                  donus_i=1, donme=16, egim=62, eks=0.04, halka_i=3, uydu_i=3, mag_g=0.8,
+                                  kim_i=2, su=0, ova=75, rolyef=1.0, ic_isi=0.9, krater=0.0, albedo=58),
+        }
+        if tur in sablon:
+            self._sablon_degerleri_uygula(sablon[tur])
+
+    def form_rastgele_yasanabilir(self):
+        """Farklı biyokimya, yerçekimi ve morfolojilerde zengin yaşanabilir gezegen senaryosu doldurur."""
+        senaryolar = [
+            ("Veridia-9",  0, dict(cap=8800, demir=26, silikat=66, buz=8, gaz=0, yog=4.45, yog_mod=1, yas=4.8,
+                                   atm_i=0, bas=1.4, sic=21, sera=1.1, bulut=58, ozon=76, ruz=28, isik=0.9,
+                                   donus_i=0, donme=28, egim=18, eks=0.02, halka_i=1, uydu_i=1, mag_g=0.7,
+                                   kim_i=3, su=72, ova=76, rolyef=0.9, ic_isi=1.1, krater=0.2, albedo=31)),
+            ("Titanis-X",  2, dict(cap=17600, demir=24, silikat=52, buz=24, gaz=0, yog=5.60, yog_mod=1, yas=4.3,
+                                   atm_i=0, bas=2.2, sic=19, sera=1.3, bulut=68, ozon=82, ruz=65, isik=1.1,
+                                   donus_i=0, donme=20, egim=12, eks=0.04, halka_i=0, uydu_i=3, mag_g=1.4,
+                                   kim_i=2, su=90, ova=80, rolyef=0.7, ic_isi=1.2, krater=0.1, albedo=25)),
+            ("Umbra-4",    1, dict(cap=14400, demir=38, silikat=60, buz=2, gaz=0, yog=6.30, yog_mod=1, yas=5.2,
+                                   atm_i=1, bas=4.2, sic=8, sera=2.1, bulut=74, ozon=48, ruz=55, isik=0.4,
+                                   donus_i=2, donme=64, egim=8, eks=0.06, halka_i=0, uydu_i=1, mag_g=1.1,
+                                   kim_i=3, su=50, ova=74, rolyef=1.0, ic_isi=1.6, krater=0.4, albedo=22)),
+            ("Goliath-K",  0, dict(cap=21800, demir=42, silikat=56, buz=2, gaz=0, yog=6.75, yog_mod=1, yas=4.7,
+                                   atm_i=0, bas=2.8, sic=24, sera=1.4, bulut=60, ozon=85, ruz=85, isik=1.2,
+                                   donus_i=0, donme=14, egim=16, eks=0.03, halka_i=2, uydu_i=2, mag_g=2.4,
+                                   kim_i=1, su=56, ova=78, rolyef=0.8, ic_isi=1.4, krater=0.3, albedo=28)),
+            ("Aurelia-5",  0, dict(cap=12900, demir=32, silikat=66, buz=2, gaz=0, yog=5.55, yog_mod=1, yas=5.1,
+                                   atm_i=0, bas=1.1, sic=17, sera=1.0, bulut=50, ozon=74, ruz=22, isik=1.0,
+                                   donus_i=0, donme=24, egim=22, eks=0.01, halka_i=0, uydu_i=2, mag_g=0.8,
+                                   kim_i=0, su=66, ova=74, rolyef=1.0, ic_isi=1.0, krater=0.2, albedo=30)),
+            ("Sulfuria-3", 0, dict(cap=10400, demir=30, silikat=66, buz=4, gaz=0, yog=4.95, yog_mod=1, yas=4.4,
+                                   atm_i=5, bas=1.9, sic=26, sera=1.5, bulut=62, ozon=54, ruz=45, isik=0.8,
+                                   donus_i=1, donme=32, egim=28, eks=0.07, halka_i=3, uydu_i=1, mag_g=0.6,
+                                   kim_i=5, su=48, ova=72, rolyef=1.1, ic_isi=1.8, krater=0.5, albedo=34)),
+        ]
+        ad, tur_i, d = random.choice(senaryolar)
+        self.ad_giris.text = ad
+        hedef_tur_i = self.tur_listesi.index("Manuel") if self.gelismis_acik else tur_i
+        self.tur.ata(hedef_tur_i)
+        self._son_tur_idx = hedef_tur_i
+        self._sablon_degerleri_uygula(d)
+        self._son_oniz_imza = None
+        self.form_onizle()
+
+    def _form_veri_topla(self):
+        if not self.gelismis_acik:
+            self._temelden_gelismise_aktar()
+
+        tur = self.tur.secenekler[self.tur.sec]
+        atm_tip = self.g_atm_tip.secenekler[self.g_atm_tip.sec]
+        kimya = self.g_kimya.secenekler[self.g_kimya.sec]
+        donus_tip = self.g_donus_tip.secenekler[self.g_donus_tip.sec]
+        halka_tip = self.g_halka.secenekler[self.g_halka.sec]
+
+        demir = float(self.g_demir.deger)
+        silikat = float(self.g_silikat.deger)
+        buz = float(self.g_buz.deger)
+        gaz_oran = float(self.g_gaz.deger)
+        top_k = max(1e-3, demir + silikat + buz + gaz_oran)
+        n_fe, n_si, n_buz, n_gaz = (demir / top_k * 100.0, silikat / top_k * 100.0,
+                                    buz / top_k * 100.0, gaz_oran / top_k * 100.0)
+
+        cap = float(self.g_cap.deger)
+        yog = float(self.g_yogunluk.deger)
+        yas = float(self.g_yas.deger)
+        su = float(self.g_su.deger)
+        ova_orani = float(self.g_ova.deger)
+        rolyef = float(self.g_rolyef.deger)
+        ic_isi = float(self.g_ic_isi.deger)
+        krater_yogunluk = float(self.g_krater.deger)
+        albedo = float(self.g_albedo.deger)
+
+        sic = float(self.g_sicak.deger)
+        bas = 0.0 if atm_tip == "Yok" else float(self.g_basinc.deger)
+        sera = 0.0 if atm_tip == "Yok" else float(self.g_sera.deger)
+        bulut_oran = 0.0 if atm_tip == "Yok" else float(self.g_bulut.deger)
+        ozon = 0.0 if atm_tip == "Yok" else float(self.g_ozon.deger)
+        ruz = 0.0 if atm_tip == "Yok" else float(self.g_ruzgar.deger)
+        isik = float(self.g_isik.deger)
+
+        uydu_n = int(self.g_uydu.secenekler[self.g_uydu.sec])
+        egim = float(self.g_egim.deger)
+        donme = float(self.g_donme.deger)
+        eksantriklik = float(self.g_eksantrik.deger)
+        manyetik_g = float(self.g_manyetik_g.deger)
+        manyetik = "Güçlü" if manyetik_g >= 0.45 else ("Zayıf" if manyetik_g >= 0.08 else "Yok")
+        tektonik = "Yüksek" if ic_isi >= 1.6 else ("Yok" if ic_isi < 0.25 else "Orta")
+
+        fiz = astrobiyoloji.fizik_hesapla(cap, yog)
+        atm_k = 0.0 if atm_tip == "Yok" or bas < 0.02 else min(0.94, 0.24 + min(0.66, bas * 0.14))
+
+        ham = dict(
+            ad=(self.ad_giris.text or "Aether-7").strip()[:18],
+            tur_ad=tur,
+            yaricap_km=cap / 2.0,
+            uydu=uydu_n,
+            sicak=sic,
+            basinc=bas,
+            sera=sera,
+            bulut_oran=bulut_oran,
+            ozon=ozon,
+            ruzgar=ruz,
+            atm_tip=atm_tip,
+            atm_renk=astrobiyoloji.ATMOSFER_RENK.get(atm_tip, "#7a98b8"),
+            atm_k=atm_k,
+            gazlar=astrobiyoloji.ATMOSFER_GAZLARI.get(atm_tip, [("Diğer", 100)]),
+            cekimi=fiz["cekimi"],
+            kutle=fiz["kutle"],
+            kacis_kms=fiz["kacis_kms"],
+            yogunluk=yog,
+            demir=round(n_fe, 1),
+            silikat=round(n_si, 1),
+            buz=round(n_buz, 1),
+            gaz_oran=round(n_gaz, 1),
+            yas=yas,
+            su_orani=su,
+            ova_orani=ova_orani,
+            rolyef=rolyef,
+            ic_isi=ic_isi,
+            krater_yogunluk=krater_yogunluk,
+            manyetik=manyetik,
+            manyetik_g=manyetik_g,
+            kimya=kimya,
+            tektonik=tektonik,
+            egim=egim,
+            donme=donme,
+            donus_tip=donus_tip,
+            eksantriklik=eksantriklik,
+            isik=isik,
+            albedo=albedo,
+            halka_tip=halka_tip,
+        )
+        gor = astrobiyoloji.gezegen_sinif_ve_renk(ham)
+        ham["sinif_ad"] = gor["sinif"]
+        ham["tur_ad"] = gor["sinif"]
+        ham["renk"] = gor["renk"]
+        ham["palet"] = gor["palet"]
+        ham["doku"] = gor["doku"]
+        halka_renk_tablo = {
+            "Yok": None,
+            "Parlak Buz": "#d8ecf8",
+            "İnce Kaya": "#9e8e7a",
+            "Koyu Karbon": "#5e6472",
+        }
+        ham["halka"] = halka_renk_tablo.get(halka_tip, gor["renk"])
+        bio = astrobiyoloji.analiz_et(ham)
+        ham["biyosfer"] = bio
+        return ham, fiz, bio
+
+    def form_onizle(self):
+        if self.tur.sec != self._son_tur_idx:
+            self._son_tur_idx = self.tur.sec
+            self._tur_varsayilan_uygula(self.tur.secenekler[self.tur.sec])
+
+        # Gelişmiş Sekme 1: Kullanıcı yoğunluk çubuğunu elle çekerse Manuel Yoğunluk moduna geç
+        if self.gelismis_acik:
+            if Kaydirici.aktif is self.g_yogunluk and self.g_yog_mod.sec == 0:
+                self.g_yog_mod.ata(1)
+            komp = (round(self.g_demir.deger, 0), round(self.g_silikat.deger, 0),
+                    round(self.g_buz.deger, 0), round(self.g_gaz.deger, 0))
+            if komp != self._son_kompozisyon:
+                self._son_kompozisyon = komp
+                if self.g_yog_mod.sec == 0:
+                    self.g_yogunluk.ata(astrobiyoloji.kompozisyondan_yogunluk(*komp))
+            elif self.g_yog_mod.sec == 0 and Kaydirici.aktif is None:
+                hedef_yog = astrobiyoloji.kompozisyondan_yogunluk(*komp)
+                if abs(self.g_yogunluk.deger - hedef_yog) > 0.05:
+                    self.g_yogunluk.ata(hedef_yog)
+
+        imza = (
+            self.tur.sec, self.gelismis_acik, self.aktif_sekme,
+            self.halka.sec, self.uydu_say.sec, self.atm_tip.sec, self.manyetik.sec,
+            round(self.cap.deger, 0), round(self.yogunluk.deger, 1), round(self.yas.deger, 1), round(self.t_ova.deger, 0),
+            round(self.su_orani.deger, 0), round(self.sicak.deger, 0), round(self.basinc.deger, 1), round(self.ruzgar.deger, 0),
+            self.g_yog_mod.sec, self.g_atm_tip.sec, self.g_donus_tip.sec, self.g_halka.sec, self.g_uydu.sec, self.g_kimya.sec,
+            round(self.g_cap.deger, 0), round(self.g_yogunluk.deger, 2), round(self.g_yas.deger, 1),
+            round(self.g_demir.deger, 0), round(self.g_silikat.deger, 0), round(self.g_buz.deger, 0), round(self.g_gaz.deger, 0),
+            round(self.g_basinc.deger, 1), round(self.g_sicak.deger, 0), round(self.g_sera.deger, 1),
+            round(self.g_bulut.deger, 0), round(self.g_ozon.deger, 0), round(self.g_ruzgar.deger, 0), round(self.g_isik.deger, 1),
+            round(self.g_donme.deger, 0), round(self.g_egim.deger, 0), round(self.g_eksantrik.deger, 2), round(self.g_manyetik_g.deger, 1),
+            round(self.g_su.deger, 0), round(self.g_ova.deger, 0), round(self.g_rolyef.deger, 1),
+            round(self.g_ic_isi.deger, 1), round(self.g_krater.deger, 1), round(self.g_albedo.deger, 0),
+        )
+        if imza == self._son_oniz_imza:
+            return
+        self._son_oniz_imza = imza
+        v, fiz, bio = self._form_veri_topla()
+
+        # Sekme alt özet satırları
+        self.ic_yapi_ozet.text = (
+            f"Normalize Kütle: Fe %{v['demir']:.0f} | Si %{v['silikat']:.0f} | Buz %{v['buz']:.0f} | H/He %{v['gaz_oran']:.0f} "
+            f"-> g: {fiz['cekimi']:.2f} m/s²"
+        )
+        self.atm_ozet.text = (
+            f"Atmosfer Optiği: Bulut %{v['bulut_oran']:.0f} | Ozon %{v['ozon']:.0f} | Sera {v['sera']:.1f}x | Yıldız Akısı {v['isik']:.1f}x"
+        )
+        mevsim_s = "Aşırı" if v["egim"] >= 45 else ("Belirgin" if v["egim"] >= 15 else "Hafif")
+        self.yorunge_ozet.text = (
+            f"Manyetik Kalkan: {v['manyetik']} ({v['manyetik_g']:.1f} G)\n"
+            f"Mevsim: {mevsim_s} | Yörünge e={v['eksantriklik']:.2f}"
+        )
+        self.jeoloji_ozet.text = (
+            f"Hipsometri: %{v['ova_orani']:.0f} geniş düz ova + lokal sıradağ\n"
+            f"Tektonik: {v['tektonik']} | Albedo: %{v['albedo']:.0f}"
+        )
+
+        # Sağ önizleme kartı
+        self.oniz_sinif.text = f"Sınıf: {v['sinif_ad']} ({v['kimya']})"
+        self.oniz_renk_kare.color = hx(v["renk"])
+        self.oniz_esi.text = f"ESI (Dünya Benzerliği): %{bio['esi']}  |  Katalog: 120 Tür"
+        self.oniz_fizik.text = (
+            f"Kütle: {fiz['kutle']} Dünya | g: {fiz['cekimi']:.2f} m/s² | Kaçış: {fiz['kacis_kms']} km/s\n"
+            f"Su: %{v['su_orani']:.0f} | Ova: %{v['ova_orani']:.0f} | Eğim: {v['egim']:.0f}° | {v['donus_tip']}"
+        )
+        skor = bio["skor"]
+        self.oniz_skor_yazi.text = f"YAŞANABİLİRLİK: %{skor}"
+        self.oniz_skor_yazi.color = hx(bio["renk"], 1, 1.15)
+        self.oniz_bar.scale_x = max(0.006, 0.366 * (skor / 100.0))
+        self.oniz_bar.color = hx(bio["renk"], 1, 1.05)
+        self.oniz_seviye.text = metni_sar(f"{bio['seviye']}\nBiyokimya: {bio['biyokimya']}", 36)
+
+        turler = bio.get("turler") or []
+        if turler:
+            satirlar = [f"Evrimleşen Fauna ({len(turler)} tür / 120 katalog):"]
+            for t in turler[:4]:
+                b_kisa = t["bauplan_ad"].split("(")[0].strip()
+                satirlar.append(f"- #{t['id']:03d} {t['ad']} [{b_kisa}]")
+            self.oniz_canli.text = "\n".join(satirlar)
+        else:
+            self.oniz_canli.text = metni_sar(f"Canlı Profili:\n{bio['canli_turu']}", 37)
 
     def hakkinda_kur(self):
         import hakkinda
@@ -726,13 +1292,22 @@ class Uygulama(Entity):
     def form_ac(self):
         self.ayarlar_kapat()
         self.hakkinda_kapat()
+        self.sag_panel_grup.enabled = False
+        self.alt_cubuk_grup.enabled = False
         self.form.enabled = True
         Kaydirici.gorunur = True
+        self._son_oniz_imza = None
+        self.form_onizle()
+        self._lab_bos_durum_guncelle()
 
     def form_kapat(self):
         self.form.enabled = False
         Kaydirici.gorunur = False
         Kaydirici.aktif = None
+        if not self.yuzey_modu and not self.gecis_aktif:
+            self.sag_panel_grup.enabled = self.panel_acik
+            self.alt_cubuk_grup.enabled = True
+        self._lab_bos_durum_guncelle()
 
     def ayarlar_ac(self):
         self.form_kapat()
@@ -802,7 +1377,8 @@ class Uygulama(Entity):
             destroy(self.ust_sol_bg)
             self.ust_sol_bg = None
 
-        ad = [("Güneş Sistemi", None, "#ffd36b")] + [(g.v["ad"], g, g.v["renk"]) for g in self.gezegenler]
+        ana_baslik = "Boş Laboratuvar" if self.lab_modu else "Güneş Sistemi"
+        ad = [(ana_baslik, None, "#5fd07a" if self.lab_modu else "#ffd36b")] + [(g.v["ad"], g, g.v["renk"]) for g in self.gezegenler]
         n = len(ad) - 1
         ar = max(1.2, float(window.aspect_ratio))
         sol_x = -ar / 2.0 + 0.022
@@ -1044,6 +1620,7 @@ class Uygulama(Entity):
         self.gecis_perde.enabled = True
         self.gecis_perde.color = Color(0, 0, 0, 0)
         self.uydu_yorungelerini_guncelle()
+        self._lab_bos_durum_guncelle()
 
         for b in self.btn:
             b.enabled = False
@@ -1141,11 +1718,12 @@ class Uygulama(Entity):
         ruzgar = v.get("ruzgar", 10)
         basinc = v.get("basinc", 1.0)
         self.yh_baslik.text = f"YÜZEY KEŞFİ: {v['ad'].upper()}"
+        bio_y = self.yuzey_motor.bio
         self.yh_bilgi.text = (
             f"Bölge: {self.yuzey_motor.bolge_etiket} ({self.yuzey_motor.zaman_dilimi})\n"
             f"Sıcaklık: {sicaklik} °C | Yerçekimi: {cekimi:.2f} m/s²\n"
             f"Rüzgar: {ruzgar} km/s | Basınç: {basinc} bar\n"
-            f"WASD: Yürü | Space: Zıpla | V: 1./3. Şahıs"
+            f"Yaşam: %{bio_y['skor']} — {bio_y['seviye'][:28]}"
         )
         self.btn_kamera_mod.text = "Kamera: 3. Şahıs (V)"
         self.yuzey_hud_guncelle()
@@ -1203,38 +1781,29 @@ class Uygulama(Entity):
         self.w_yat = self.w_dik = 0.0
         self.yon_hedef = None
         self.surukle_bitir()
+        self._lab_bos_durum_guncelle()
 
     def olustur(self):
-        ad = (self.ad_giris.text or "Aether-7").strip()[:18]
-        tur = self.tur.secenekler[self.tur.sec]
-        renk = RENKLER[list(RENKLER)[self.renk.sec]]
-        halka = renk if self.halka.sec == 1 else None
-        cap = float(self.cap.deger)
-        kutle = float(self.kutle.deger)
-        cekimi = float(self.cekimi.deger)
-        yas = float(self.yas.deger)
-        yogunluk = float(self.yogunluk.deger)
-        atm_var = self.atm_var.secenekler[self.atm_var.sec] == "Var"
-        sicak = float(self.sicak.deger)
-        ruzgar = float(self.ruzgar.deger)
-
-        bilgi_metni = (f"{ad}, oluşumundan bu yana {yas} milyar yıl geçmiş bir {tur.lower()}dir.\n"
-                       f"Çapı {cap:,.0f} km, yoğunluğu {yogunluk} g/cm³ ve kütlesi Dünya'nın {kutle} katıdır. "
-                       f"Yerçekimi kuvveti {cekimi} m/s²'dir.")
-
-        v = dict(
-            ad=ad, renk=renk, yaricap_km=cap / 2, au=self.dmax + 2.5,
-            periyot=(self.dmax + 2.5) * 200, uydu=0, sicak=sicak,
-            basinc=1.0 if atm_var else 0.0, ruzgar=ruzgar if atm_var else 0,
-            atm_renk=renk, atm_k=0.6 if atm_var else 0.0,
-            gazlar=[("Oksijen", 21), ("Azot", 78), ("Diğer", 1)] if atm_var else [("Diğer", 100)],
-            halka=halka, doku="kaya" if tur in ["Kayalık", "Lav"] else "gaz",
-            bilgi=bilgi_metni, cekimi=cekimi, kutle=kutle, yogunluk=yogunluk, yas=yas
+        v, fiz, bio = self._form_veri_topla()
+        # Otomatik dengeli yörünge yerleşimi (AU ayarına gerek yok; boş laboratuvarda yakından başlar)
+        if self.lab_modu:
+            au_yeni = round(0.75 + len(self.gezegenler) * 1.35 + (len(self.gezegenler) ** 1.35) * 0.45, 2)
+        else:
+            maks_au = max((float(g.v.get("au", 1.0)) for g in self.gezegenler), default=0.5)
+            au_yeni = round(maks_au + 6.5, 2)
+        v["au"] = au_yeni
+        v["periyot"] = round(max(60.0, (au_yeni ** 1.5) * 365.25), 1)
+        v["bilgi"] = (
+            f"{v['ad']}, {v['yas']} milyar yıllık bir {v['tur_ad'].lower()} gezegendir (ESI %{bio['esi']}). "
+            f"Yerçekimi {fiz['cekimi']:.2f} m/s², su %{v['su_orani']:.0f}, ova %{v['ova_orani']:.0f}. "
+            f"Biyosfer: {bio['seviye']} (%{bio['skor']})."
         )
+
         g = self.ekle(v, True)
         g.govde.scale = 0.0001
         self.sec(g)
         self.form_kapat()
+        self._lab_bos_durum_guncelle()
 
         self.goktaslari = []
         for _ in range(45):
@@ -1262,7 +1831,9 @@ class Uygulama(Entity):
         g.sil()
         self.gezegenler.remove(g)
         self.kaydet()
+        self.butonlari_yenile()
         self.form_kapat()
+        self._lab_bos_durum_guncelle()
 
     def ui_ustunde(self):
         he = mouse.hovered_entity
@@ -1391,20 +1962,34 @@ class Uygulama(Entity):
         ui = self.sag_panel_grup
         g = self.secili
         if g is None:
-            self.p_serit.color = TEMA_ALTIN
-            self.p_ad.text, self.p_ad.color = getattr(bilgiler, "BASLIK", "Güneş Sistemi"), TEMA_ALTIN
-            aciklama = metni_sar(getattr(bilgiler, "ACIKLAMA", "") or " ", 36)
-            maddeler = getattr(bilgiler, "MADDELER", [])
-            self.p_bilgi.text = aciklama
-            satir = len(aciklama.split("\n"))
-            self.p_stat.position = (self.PX, max(-.25, .335 - satir * .024 - .03))
-            self.p_stat.text = metni_sar("\n".join(f"{b}: {d}" for b, d in maddeler) or " ", 36)
+            self.p_serit.color = TEMA_YESIL if self.lab_modu else TEMA_ALTIN
+            if self.lab_modu:
+                self.p_ad.text, self.p_ad.color = "Yeni Laboratuvar", TEMA_YESIL
+                aciklama = metni_sar(
+                    "Sıfırdan kendi yıldız sisteminizi tasarlayabileceğiniz açık laboratuvar. "
+                    "Her gezegenin fiziği ve evrimleşebilecek canlı türleri otomatik hesaplanır.", 36)
+                self.p_bilgi.text = aciklama
+                self.p_stat.position = (self.PX, .16)
+                self.p_stat.text = (
+                    f"Aktif gezegen: {len(self.gezegenler)}\n"
+                    f"Toplam uydu: {sum(len(getattr(x, 'uydular', ())) for x in self.gezegenler)}\n"
+                    "İpucu: '+ Yeni Gezegen' ile yaşam dünyası,\nbuz dünyası veya gaz devi kurup yüzeyine inin."
+                )
+            else:
+                self.p_ad.text, self.p_ad.color = getattr(bilgiler, "BASLIK", "Güneş Sistemi"), TEMA_ALTIN
+                aciklama = metni_sar(getattr(bilgiler, "ACIKLAMA", "") or " ", 36)
+                maddeler = getattr(bilgiler, "MADDELER", [])
+                self.p_bilgi.text = aciklama
+                satir = len(aciklama.split("\n"))
+                self.p_stat.position = (self.PX, max(-.25, .335 - satir * .024 - .03))
+                self.p_stat.text = metni_sar("\n".join(f"{b}: {d}" for b, d in maddeler) or " ", 36)
             self.p_atm.enabled = False
             self.canli_grup.enabled = False
             return
 
         v = g.v
         uydu_mu = bool(getattr(g, "uydu_mu", False))
+        bio = astrobiyoloji.analiz_et(v)
         self.p_serit.color = hx(v["renk"])
         self.p_ad.text, self.p_ad.color = v["ad"], hx(v["renk"], 1, 1.15)
         aciklama = metni_sar(v["bilgi"], 36)
@@ -1416,11 +2001,11 @@ class Uygulama(Entity):
             cek = v.get("cekimi", 0.0)
             ters_not = " (ters)" if v.get("ters") else ""
             self.p_stat.text = (f"Ana gezegen: {v['ana_gezegen']} | Yarıçap: {km} km\n"
-                                f"Yörünge periyodu: {v['periyot']} gün{ters_not}\n"
-                                f"Yerçekimi: {cek:.3f} m/s² | Sıcaklık: {v['sicak']} °C")
+                                f"Periyot: {v['periyot']} gün{ters_not} | g: {cek:.2f} m/s²\n"
+                                f"Yaşanabilirlik: %{bio['skor']} ({bio['seviye'][:24]})")
         else:
-            self.p_stat.text = (f"Yarıçap: {km} km | Uzaklık: {v['au']} AU\n"
-                                f"Yörünge periyodu: {v['periyot']} gün | Bilinen uydu: {v['uydu']}")
+            self.p_stat.text = (f"Yarıçap: {km} km | Periyot: {v['periyot']} gün | ESI: %{bio['esi']}\n"
+                                f"Yaşanabilirlik: %{bio['skor']} | {bio['seviye'][:26]}")
         self.p_atm.enabled = True
         self.p_atm.color = hx(v["renk"], 1, 1.15)
         self.canli_grup.enabled = True
@@ -1478,6 +2063,11 @@ class Uygulama(Entity):
                     text_color=hx(u.v["renk"], 1, 1.25) if sec_u else YAZI,
                     on_click=lambda u=u: self.sec(u, True),
                 ))
+        else:
+            # Uydusu olmayan gezegenlerde alt bölümde detaylı Biyosfer & Canlı Raporu göster
+            self.dyn.append(Yazi(parent=ui, text=f"BİYOSFER RAPORU (%{bio['skor']})", position=(self.PX, -.266), scale=.68, color=hx(bio["renk"], 1, 1.15)))
+            rapor_metin = metni_sar(f"{bio['biyokimya']}\n{bio['canli_turu']}", 38)
+            self.dyn.append(Yazi(parent=ui, text=rapor_metin, position=(self.PX, -.296), scale=.64, color=YAZI))
 
     def canli(self):
         g = self.secili
@@ -2007,6 +2597,10 @@ class Uygulama(Entity):
         if self.ayar_menu.enabled and Kaydirici.aktif is self.sl_genel_yazi:
             genel_yazi_olcegi_uygula(self.sl_genel_yazi.deger)
 
+        # Gezegen oluşturucu açıkken fizik ve astrobiyoloji önizlemesini anlık güncelle
+        if self.form.enabled:
+            self.form_onizle()
+
         if self.yuzey_modu and self.astronot:
             sdt = min(dt, 0.05)        # takılma anlarında karakter ışınlanmasın
             if self.bildirim_t > 0:
@@ -2217,8 +2811,12 @@ class Uygulama(Entity):
                 self.siren_caliyor = False
 
         sag_panel_sol = (window.aspect_ratio / 2.0 - self.panel_w - 0.02) if self.sag_panel_grup.enabled else 9.0
+        modal_acik = bool(self.form.enabled or self.ayar_menu.enabled or self.hak.enabled)
         aktif_ana = self.aktif_ana_gezegen()
         for g, t in self.etiketler.items():
+            if modal_acik or self.yuzey_modu or self.gecis_aktif:
+                t.enabled = False
+                continue
             p = g.govde.position
             uydu_mu = bool(getattr(g, "uydu_mu", False))
             if uydu_mu:
@@ -2227,7 +2825,7 @@ class Uygulama(Entity):
                 if not gor_uydu:
                     t.enabled = False
                     continue
-            if (Vec3(*p) - camera.world_position).dot(camera.forward) > 0 and not self.yuzey_modu and not self.gecis_aktif:
+            if (Vec3(*p) - camera.world_position).dot(camera.forward) > 0:
                 sp = g.govde.screen_position
                 y_offset = (0.032 + g.r * 0.02) if uydu_mu else (0.05 + g.r * 0.015)
                 t.position = (sp[0], sp[1] + y_offset)

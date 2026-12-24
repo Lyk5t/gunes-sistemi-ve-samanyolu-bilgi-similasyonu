@@ -168,13 +168,14 @@ class Kaydirici(Entity):
         self.yazi.text = f"{self.etiket}: {v:.{self.nd}f} {self.birim}"
 
     def update(self):
-        if not Kaydirici.gorunur:
+        if not Kaydirici.gorunur or not getattr(self, "enabled_in_hierarchy", self.enabled):
             return
         if held_keys["left mouse"]:
             if Kaydirici.aktif is None and self.vurus.hovered:
                 Kaydirici.aktif = self
             if Kaydirici.aktif is self:
-                t = max(0, min(1, (mouse.x - self.parent.x - self.ax) / self.w))
+                px = self.parent.world_x if self.parent is not None else 0.0
+                t = max(0, min(1, (mouse.x - px - self.ax) / self.w))
                 v = self.mn + t * (self.mx - self.mn)
                 self.ata(round(v / self.adim) * self.adim)
         elif Kaydirici.aktif is self:

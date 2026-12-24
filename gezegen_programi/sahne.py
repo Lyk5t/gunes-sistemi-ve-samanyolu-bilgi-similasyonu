@@ -420,9 +420,14 @@ class Gezegen3B:
         self.govde.collider = "sphere"
         self.parcalar = [self.govde]
 
-        # eksen eğikliği ve kendi etrafında dönme
+        # eksen eğikliği, dönüş yönü/kilidi ve yörünge dışmerkezliği (eksantriklik)
         self.egim = float(ozellik(v, "egim", 0.0))
-        self.donme_hizi = 25 * 24 / max(1.0, float(ozellik(v, "donme", 24.0)))
+        self.donus_tip = v.get("donus_tip", "Düz")
+        don_yon = -1.0 if self.donus_tip == "Ters" else 1.0
+        self.donme_hizi = don_yon * (25 * 24 / max(1.0, float(ozellik(v, "donme", 24.0))))
+        self.eksantriklik = min(0.65, max(0.0, float(v.get("eksantriklik", 0.0))))
+        self.d_kisa = self.d * math.sqrt(max(0.25, 1.0 - self.eksantriklik * self.eksantriklik))
+        self.d_odak = self.d * self.eksantriklik
         self.aci = 0.0
         self.q_ok = Quat is not None
         if self.q_ok:
@@ -447,7 +452,9 @@ class Gezegen3B:
         self.halka = None
         if v.get("halka"):
             kw = {"shader": golge("halka")} if (GOLGELEME and GELISMIS) else {}
-            self.halka = Entity(model=halka_mesh(self.r * 1.4, self.r * 2.5),
+            htip = v.get("halka_tip", "")
+            ic_k, dis_k = (1.32, 1.88) if htip == "İnce Kaya" else ((1.42, 2.18) if htip == "Koyu Karbon" else (1.38, 2.55))
+            self.halka = Entity(model=halka_mesh(self.r * ic_k, self.r * dis_k),
                                 texture=tex(dokular.halka_seridi(v["halka"])),
                                 color=Color(1, 1, 1, .999), double_sided=True, **kw)
             if kw:
@@ -458,14 +465,15 @@ class Gezegen3B:
                 self.halka.rotation_x = self.egim
             self.parcalar.append(self.halka)
 
-        # 29 büyük ve adlandırılmış etkileşimli uydu (Uydu3B)
+        # 29 büyük ve adlandırılmış etkileşimli uydu + özel gezegen uyduları (Uydu3B)
         self.uydular = []
         self.aylar = []
-        for idx, uv in enumerate(uydular.gezegen_uydulari(v["ad"])):
+        for idx, uv in enumerate(uydular.gezegen_uydulari(v["ad"], v)):
             u = Uydu3B(self, uv, idx)
             self.uydular.append(u)
 
-        pts = [Vec3(math.cos(i / 128 * 6.2832) * self.d, 0, math.sin(i / 128 * 6.2832) * self.d)
+        pts = [Vec3(math.cos(i / 128 * 6.2832) * self.d - self.d_odak, 0,
+                    math.sin(i / 128 * 6.2832) * self.d_kisa)
                for i in range(129)]
         self.yorunge = Entity(model=Mesh(vertices=pts, mode="line", thickness=1.5),
                               color=hx(v["renk"], .35))
@@ -495,13 +503,16 @@ class Gezegen3B:
     def guncelle(self, T, dt, donsun=True):
         """T: geçen gün. Gezegeni yörüngesindeki yerine koyar."""
         a = T / self.v["periyot"] * 2 * math.pi + self.faz
-        p = Vec3(math.cos(a) * self.d, 0, math.sin(a) * self.d)
+        p = Vec3(math.cos(a) * self.d - self.d_odak, 0, math.sin(a) * self.d_kisa)
         for o in self.parcalar:
             o.position = p
         for u in self.uydular:
             u.guncelle(T, dt, donsun, p)
         if donsun:
-            self.aci = (self.aci + dt * self.donme_hizi) % 360
+            if self.donus_tip == "Gelgit Kilitli":
+                self.aci = (-math.degrees(a)) % 360
+            else:
+                self.aci = (self.aci + dt * self.donme_hizi) % 360
         if self.q_ok:
             try:
                 q = Quat()

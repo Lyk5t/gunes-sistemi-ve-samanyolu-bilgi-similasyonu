@@ -252,14 +252,57 @@ UYDU_KATALOGU = {
 }
 
 
-def gezegen_uydulari(gezegen_adi):
-    """Verilen ana gezegen için tam veri sözlüklü uydu listesini döndürür."""
+def gezegen_uydulari(gezegen_adi, gezegen_v=None):
+    """Verilen ana gezegen (veya özel gezegen) için tam veri sözlüklü uydu listesini döndürür."""
     sonuc = []
-    for ham in UYDU_KATALOGU.get(gezegen_adi, []):
-        v = dict(ham)
-        v["ana_gezegen"] = gezegen_adi
-        v["uydu_mu"] = True
-        v["uydu"] = 0
-        v["halka"] = None
-        sonuc.append(v)
+    if gezegen_adi in UYDU_KATALOGU:
+        for ham in UYDU_KATALOGU[gezegen_adi]:
+            v = dict(ham)
+            v["ana_gezegen"] = gezegen_adi
+            v["uydu_mu"] = True
+            v["uydu"] = 0
+            v["halka"] = None
+            sonuc.append(v)
+        return sonuc
+
+    # Özel oluşturulan gezegenler için istenen sayıda etkileşimli uydu üret
+    if gezegen_v and int(gezegen_v.get("uydu", 0)) > 0:
+        import random
+        adet = max(0, min(4, int(gezegen_v.get("uydu", 0))))
+        r = random.Random(sum(map(ord, gezegen_adi)) * 131 + adet)
+        ekler = ["Alpha", "Beta", "Gamma", "Delta"]
+        sic = float(gezegen_v.get("sicak", 0.0))
+        au = float(gezegen_v.get("au", 2.0))
+        for i in range(adet):
+            buzlu = sic < -30.0
+            tip = "buz" if buzlu else "regolit"
+            pal = ("#6b7e92", "#b8cde0", "#eef6ff") if buzlu else ("#4a4642", "#8e887f", "#d0cac0")
+            renk = "#c8ddf0" if buzlu else "#b8b2a8"
+            km = round(r.uniform(320.0, 1950.0))
+            cek = round(max(0.12, min(2.2, km / 1100.0)), 2)
+            sonuc.append({
+                "ad": f"{gezegen_adi[:10]}-{ekler[i]}",
+                "ana_gezegen": gezegen_adi,
+                "uydu_mu": True,
+                "uydu": 0,
+                "halka": None,
+                "renk": renk,
+                "palet": pal,
+                "yaricap_km": km,
+                "uzaklik_r": 2.7 + i * 1.15,
+                "periyot": round(2.5 + i * 7.8 + r.uniform(0.5, 4.0), 1),
+                "egim": round(r.uniform(0.5, 14.0), 1),
+                "ters": False,
+                "au": au,
+                "sicak": round(sic - 22.0),
+                "basinc": 0.0,
+                "ruzgar": 0,
+                "cekimi": cek,
+                "atm_renk": renk,
+                "atm_k": 0.0,
+                "doku": "kaya",
+                "yuzey_tip": tip,
+                "gazlar": [("Diğer", 100)],
+                "bilgi": f"{gezegen_adi} yörüngesinde dönen {'buz kabuklu' if buzlu else 'kraterli kayalık'} doğal uydu.",
+            })
     return sonuc

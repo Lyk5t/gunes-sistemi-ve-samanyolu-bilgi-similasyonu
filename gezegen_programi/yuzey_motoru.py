@@ -21,6 +21,8 @@ import time
 from ursina import Entity, Mesh, Shader, Texture, Vec2, Vec3, destroy, scene
 from ursina.color import Color
 
+import astrobiyoloji
+import canli_motoru
 import dokular
 from dokular import PALET, hex_rgb, ton
 
@@ -37,6 +39,11 @@ GAZ_DEVLERI = {"Jüpiter", "Satürn", "Uranüs", "Neptün"}
 
 def gaz_devi_mi(v):
     if v.get("uydu_mu"):
+        return False
+    tur_ad = v.get("tur_ad")
+    if tur_ad in ("Gaz devi", "Buz devi"):
+        return True
+    if tur_ad in ("Dünya Benzeri", "Kayalık", "Okyanus", "Çöl", "Buz", "Lav"):
         return False
     ad = v["ad"]
     if ad in KAYALIK:
@@ -287,8 +294,9 @@ uniform vec3 amb_col;
 uniform vec3 fog_col;
 uniform float fog_near;
 uniform float fog_far;
-uniform float biyom;       // 0:Dünya, 1:Merkür, 2:Venüs, 3:Mars, 4:Buz/Kutup, 5:Lav
+uniform float biyom;       // 0:Dünya/Ekzogezegen, 1:Merkür, 2:Venüs, 3:Mars, 4:Buz/Kutup, 5:Lav
 uniform float tumu_modu;   // 1.0: geniş enlem geçişli tüm gezegen haritası
+uniform float ozel_renk_k; // 0.0: klasik Dünya paleti, 1.0: gezegenin kendi kimya/ışık/biyom paleti
 uniform float zaman;
 uniform vec3 col_a;
 uniform vec3 col_b;
@@ -373,12 +381,13 @@ void main() {
     vec3 emit = vec3(0.0);
 
     if (biyom < 0.5) {
-        // DÜNYA: kumsal -> yüksek detaylı çayır/toprak -> dik yamaçta kaya -> karlı zirve
-        vec3 kum    = vec3(0.77, 0.70, 0.54) * (0.91 + 0.18 * tane);
-        vec3 cim1   = vec3(0.16, 0.31, 0.12);
-        vec3 cim2   = vec3(0.25, 0.40, 0.16);
-        vec3 toprak = vec3(0.32, 0.25, 0.19);
+        // DÜNYA veya ÖZEL EKZOGEZEGEN: ozel_renk_k=1 ise Dünya kopyası değil, kendi kimya/flora paleti!
+        vec3 kum    = mix(vec3(0.77, 0.70, 0.54), col_c * 0.92, ozel_renk_k) * (0.91 + 0.18 * tane);
+        vec3 cim1   = mix(vec3(0.16, 0.31, 0.12), col_a * 0.95, ozel_renk_k);
+        vec3 cim2   = mix(vec3(0.25, 0.40, 0.16), col_b * 0.98, ozel_renk_k);
+        vec3 toprak = mix(vec3(0.32, 0.25, 0.19), col_a * 0.68 + vec3(0.10, 0.08, 0.06), ozel_renk_k);
         vec3 kaya   = mix(vec3(0.28, 0.27, 0.26), vec3(0.47, 0.45, 0.42), m0 * 0.60 + strata * 0.40);
+        kaya = mix(kaya, col_a * 0.55 + vec3(0.16, 0.15, 0.15), ozel_renk_k * 0.65);
         vec3 kar    = vec3(0.91, 0.94, 0.98);
         vec3 c = mix(cim1, cim2, clamp(n_mid * 0.65 + tane * 0.35, 0.0, 1.0));
         c = mix(c, toprak, smoothstep(0.56, 0.84, n_macro) * 0.34);
@@ -1074,14 +1083,19 @@ class GercekciYuzey:
             self.bolge_etiket = secim
 
         self.zaman_dilimi = zaman_dilimi or "Gündüz"
+        self.bio = astrobiyoloji.analiz_et(v)
         self.cekirdek_modu = ("Çekirdek" in self.bolge)
         self.gaz = gaz_devi_mi(v) and not self.cekirdek_modu
         self.gaz_yuzeysiz = self.gaz
         self.dunya = (self.ad == "Dünya")
         self.sehir_var = (self.dunya and (self.bolge == "Ilıman Kıyı Şehri" or self.tumu_modu))
-        self.okyanus_modu = (self.dunya and self.bolge == "Açık Okyanus")
+        su_y = float(v.get("su_orani", 0.0))
+        self.okyanus_modu = (self.dunya and self.bolge == "Açık Okyanus") or (
+            not self.dunya and not self.gaz and (v.get("tur_ad") == "Okyanus" or su_y >= 84.0)
+        )
         self.kutup_modu = ("Kutup" in self.bolge)
         self.metan_denizi = (v.get("yuzey_tip") == "metan" and ("Metan" in self.bolge or self.tumu_modu))
+        self.ozel_su_var = (not self.dunya and not self.gaz and not self.okyanus_modu and not self.kutup_modu and su_y >= 20.0)
         self.platform_modu = self.gaz or self.okyanus_modu
 
         self._tohum = sum(map(ord, self.ad + self.bolge)) * 997 + 19
@@ -1091,6 +1105,8 @@ class GercekciYuzey:
         self.numuneler = []
         self.zamanli_shaderlar = []
         self.parcaciklar = []
+        self.canli_sistemi = None
+        self.canlilar = []
         self.parcalar = []
         self.arazi_chunklar = {}       # (cx, cz) -> {"ent": Entity, "lod": int}
         self.kaya_chunklar = {}        # (cx, cz) -> Entity | None
@@ -1107,8 +1123,12 @@ class GercekciYuzey:
         self._gokyuzu_kur()
         if self.gaz:
             self._gaz_platformu_kur()
+            if self.bio.get("fauna_tip") == "suzulen":
+                self._biyosfer_ve_canlilar_kur(sadece_hava=True)
         elif self.okyanus_modu:
             self._okyanus_platformu_kur()
+            if not self.dunya:
+                self._biyosfer_ve_canlilar_kur(sadece_hava=True)
         else:
             self._arazi_kur()
             if self.sehir_var:
@@ -1117,10 +1137,12 @@ class GercekciYuzey:
                     self._kutup_buzullari_kur(sadece_kuzey=True)
             elif self.dunya and not self.kutup_modu:
                 self._dunya_doga_kur()
-            elif self.kutup_modu or v.get("yuzey_tip") == "buz":
+            elif self.kutup_modu or v.get("yuzey_tip") == "buz" or v.get("tur_ad") == "Buz":
                 self._kutup_buzullari_kur()
-            elif self.metan_denizi:
+            elif self.metan_denizi or self.ozel_su_var:
                 self._su_kur(-440.0, 440.0)
+            if not self.dunya and self.bio.get("skor", 0) >= 18:
+                self._biyosfer_ve_canlilar_kur(sadece_hava=False)
             self._cevre_ve_numuneler_kur()
             self._kayalik_ucan_platform_kur()
         self._hava_parcaciklari_kur()
@@ -1247,7 +1269,45 @@ class GercekciYuzey:
             self.bulut_k, self.bulut_col = 0.85, self.col_c * k_g
         else:
             ytip = v.get("yuzey_tip")
-            if ytip == "lav":
+            tur_ad = v.get("tur_ad")
+            if tur_ad == "Dünya Benzeri" or (not v.get("uydu_mu") and self.bio.get("skor", 0) >= 50 and float(v.get("su_orani", 0)) >= 25 and not self.kutup_modu):
+                self.biyom = 0.0
+                self.gen, self.olcek, self.krater_n = 22.0, 58.0, 0
+                # Özel gezegenlerin 3B zemini Dünya kopyası değil, kendi kimya/ışık/atmosferine özgü!
+                kimya = v.get("kimya", "Silikat-Kaya")
+                isik = float(v.get("isik", 1.0))
+                atm_tip = v.get("atm_tip", "Oksijen-Azot")
+                if isik <= 0.55 or atm_tip == "CO2 Sera":
+                    self.col_a = Vec3(0.24, 0.12, 0.28)
+                    self.col_b = Vec3(0.36, 0.22, 0.42)
+                    self.col_c = Vec3(0.56, 0.48, 0.62)
+                elif kimya == "Demir Oksit":
+                    self.col_a = Vec3(0.38, 0.24, 0.14)
+                    self.col_b = Vec3(0.54, 0.34, 0.18)
+                    self.col_c = Vec3(0.76, 0.58, 0.40)
+                elif kimya == "Karbon / Organik":
+                    self.col_a = Vec3(0.08, 0.24, 0.22)
+                    self.col_b = Vec3(0.16, 0.38, 0.32)
+                    self.col_c = Vec3(0.52, 0.62, 0.56)
+                elif kimya == "Bazalt-Volkanik":
+                    self.col_a = Vec3(0.18, 0.16, 0.15)
+                    self.col_b = Vec3(0.34, 0.30, 0.20)
+                    self.col_c = Vec3(0.58, 0.50, 0.38)
+                elif kimya == "Kükürt-Tuz":
+                    self.col_a = Vec3(0.28, 0.32, 0.14)
+                    self.col_b = Vec3(0.52, 0.56, 0.24)
+                    self.col_c = Vec3(0.84, 0.80, 0.44)
+                else:
+                    self.col_a = Vec3(0.14, 0.32, 0.24)
+                    self.col_b = Vec3(0.32, 0.46, 0.24)
+                    self.col_c = Vec3(0.76, 0.66, 0.46)
+            elif tur_ad == "Çöl":
+                self.biyom = 3.0
+                self.gen, self.olcek, self.krater_n = 15.0, 56.0, 5
+            elif tur_ad == "Buz":
+                self.biyom = 4.0
+                self.gen, self.olcek, self.krater_n = 15.0, 54.0, 6
+            elif tur_ad == "Lav" or ytip == "lav":
                 self.biyom = 5.0
                 self.gen, self.olcek, self.krater_n = 16.0, 52.0, 6
             elif ytip == "metan":
@@ -1279,7 +1339,10 @@ class GercekciYuzey:
                 self.zenit = base * (0.45 * k_g)
                 self.ufuk = Vec3(min(1, base.x * 0.85 + 0.12), min(1, base.y * 0.85 + 0.12), min(1, base.z * 0.85 + 0.12)) * k_g
                 self.yildiz_k = 0.80 if self.gece_k > 0.8 else max(0.0, 0.35 - atm_k)
-                self.bulut_k = min(0.85, atm_k * 0.95)
+                if "bulut_oran" in v:
+                    self.bulut_k = max(0.0, min(0.95, float(v["bulut_oran"]) / 100.0))
+                else:
+                    self.bulut_k = min(0.85, atm_k * 0.95)
                 self.fog_near, self.fog_far = (22.0, 125.0) if ytip == "metan" else (34.0, 175.0)
             self.sun_dir = Vec3(0.55, 0.50, 0.66).normalized()
             self.sun_col = Vec3(1.0, 0.94, 0.85) * max(0.50, min(1.2, 1.15 / (au ** 0.3))) * k_g
@@ -1309,7 +1372,12 @@ class GercekciYuzey:
             else (self.col_c if self.ad == "Mars"
                   else (Vec3(0.24, 0.38, 0.16) if self.dunya else self.col_c))
         )
-        self.krater_olasilik = min(0.82, self.krater_n / 22.0) if self.krater_n > 0 else 0.0
+        cekimi = max(1.5, float(v.get("cekimi", 9.81)))
+        yercekimi_basiklik = max(0.55, min(1.35, (9.81 / cekimi) ** 0.22))
+        self.ova_orani = max(0.25, min(0.92, float(v.get("ova_orani", 72.0)) / 100.0))
+        self.rolyef_k = max(0.20, min(2.50, float(v.get("rolyef", 1.0)))) * yercekimi_basiklik
+        krater_carpan = float(v.get("krater_yogunluk", 1.0))
+        self.krater_olasilik = min(0.85, (self.krater_n * krater_carpan) / 24.0) if self.krater_n > 0 else 0.0
         self._krater_cache = {}
 
     def _hucre_krater(self, hx, hz):
@@ -1335,6 +1403,47 @@ class GercekciYuzey:
         self._krater_cache[key] = res
         return res
 
+    def _jeomorfoloji_yukseklik(self, x, z, su_havzasi=False):
+        """Hipsometrik eğri + geniş düz ova maskesi + yüksek platolar + lokalize Ridged sıradağlar."""
+        s = self.olcek
+        # 1) Makro kıtasal / tektonik bölge haritası (~320m ölçekli geniş coğrafi kuşaklar)
+        m_bolge = self.gur.fbm(x / (s * 5.4) + 13.7, z / (s * 5.4) + 29.1, 3)
+
+        # 2) Geniş düz ova katmanı: yüzlerce metre boyunca yürünür/uçulur hafif dalgalı düzlük (±1.1m)
+        ova_mikro = (self.gur.fbm(x / (s * 1.9), z / (s * 1.9), 3) - 0.5) * 2.1
+
+        # 3) Yükseltilmiş düz tavanlı platolar (mesa / yayla)
+        esik_dag = 0.42 + self.ova_orani * 0.25   # varsayılan %72 ovada ~0.60 -> yüzeyin %70+'sı düz ova!
+        plato_m = _smoothstep(esik_dag - 0.11, esik_dag - 0.03, m_bolge) * (1.0 - _smoothstep(esik_dag + 0.04, esik_dag + 0.12, m_bolge))
+        plato_h = plato_m * (4.2 * self.rolyef_k)
+
+        # 4) Yalnızca tektonik kuşaklar boyunca yükselen keskin Ridged Multifractal sıradağlar
+        dag_m = _smoothstep(esik_dag - 0.02, min(0.93, esik_dag + 0.17), m_bolge)
+        if dag_m > 0.001:
+            r1 = 1.0 - abs(self.gur.al(x / (s * 1.35) + 5.2, z / (s * 1.35) + 8.4) * 2.0 - 1.0)
+            r2 = 1.0 - abs(self.gur.al(x / (s * 0.62) + 19.1, z / (s * 0.62) + 3.7) * 2.0 - 1.0)
+            ridged = (r1 * r1 * 0.68 + r2 * r2 * 0.32)
+            dag_h = ridged * self.gen * 1.45 * self.rolyef_k * (dag_m * dag_m)
+        else:
+            dag_h = 0.0
+
+        h = ova_mikro + plato_h + dag_h
+
+        # Su içeren dünyalarda alçak makro havzaları yumuşak göl/iç deniz çanağına indir
+        if su_havzasi:
+            havza_m = 1.0 - _smoothstep(0.30, 0.43, m_bolge)
+            h = (h + 2.1) * (1.0 - havza_m) + (-2.2 + ova_mikro * 0.3) * havza_m
+            # Başlangıç çevresini (d0 < 26m) her zaman kuru düz kıyı ovasında tut
+            d0 = math.hypot(x, z)
+            if d0 < 28.0:
+                kuru_m = 1.0 - _smoothstep(10.0, 28.0, d0)
+                h = h * (1.0 - kuru_m) + max(1.8, h) * kuru_m
+        else:
+            d0 = math.hypot(x, z)
+            if d0 < 20.0:
+                h *= _smoothstep(3.0, 20.0, d0) * 0.80 + 0.20
+        return h
+
     # ---------- arazi yüksekliği ----------
     def yukseklik(self, x, z):
         if self.okyanus_modu:
@@ -1342,27 +1451,20 @@ class GercekciYuzey:
         if self.platform_modu:
             return 0.0
         if self.sehir_var:
-            n = self.gur.fbm(x / self.olcek, z / self.olcek, 4)
-            dag = (n - 0.35) * self.gen
-            dag += _smoothstep(32.0, 115.0, z) * 22.0 * (0.45 + 0.75 * n)
+            # Kıyı şehri: geniş düz kıyı ovası + uzakta kuzey sıradağları
+            dogal_kara = 2.4 + self._jeomorfoloji_yukseklik(x, z, su_havzasi=False) * 0.85
+            kuzey_dag = _smoothstep(95.0, 220.0, z) * 14.0 * self.gur.fbm(x / 85.0, z / 85.0, 3)
             deniz_m = 1.0 - _smoothstep(-54.0, -24.0, z)
-            dogal = dag * (1.0 - deniz_m) + (-3.4) * deniz_m
-            # Geniş düzleştirilmiş şehir platosu (sıfır eğim -> binalar asla yamuk/gömülü olmaz)
-            sx = 1.0 - _smoothstep(38.0, 56.0, abs(x))
-            sz = _smoothstep(-32.0, -21.0, z) * (1.0 - _smoothstep(32.0, 50.0, z))
+            dogal = (dogal_kara + kuzey_dag) * (1.0 - deniz_m) + (-3.4) * deniz_m
+            sx = 1.0 - _smoothstep(38.0, 58.0, abs(x))
+            sz = _smoothstep(-32.0, -21.0, z) * (1.0 - _smoothstep(32.0, 54.0, z))
             sehir_m = sx * sz
             return dogal * (1.0 - sehir_m) + SEHIR_Y * sehir_m
-        if self.dunya and not self.kutup_modu:
-            # Dağlık Doğa & Yayla: başlangıç düzlüğü + etrafta göller ve yüksek dağlar
-            n = self.gur.fbm(x / self.olcek, z / self.olcek, 4)
-            h = (n - 0.38) * 30.0 + _smoothstep(24.0, 110.0, math.hypot(x, z)) * 16.0 * n
-            d0 = math.hypot(x, z)
-            return h * (_smoothstep(4.0, 20.0, d0) * 0.85 + 0.15) + 1.8
 
-        n = self.gur.fbm(x / self.olcek, z / self.olcek, 4)
-        h = (n - 0.5) * 2.0 * self.gen
-        merkez_d = math.hypot(x, z)
-        h *= _smoothstep(3.0, 18.0, merkez_d) * 0.85 + 0.15
+        if (self.dunya and not self.kutup_modu) or self.ozel_su_var:
+            return self._jeomorfoloji_yukseklik(x, z, su_havzasi=True)
+
+        h = self._jeomorfoloji_yukseklik(x, z, su_havzasi=False)
         if self.krater_olasilik > 0.0:
             hx0 = int(math.floor(x / 78.0))
             hz0 = int(math.floor(z / 78.0))
@@ -1377,7 +1479,12 @@ class GercekciYuzey:
                         d = math.hypot(dx, dz)
                         if d < r * 1.35:
                             q = d / r
-                            h += -(1.0 - q * q) * r * 0.24 if q < 1.0 else r * 0.06 * (1.0 - (q - 1.0) / 0.35)
+                            # Gerçekçi düz tabanlı (flat-floored) krater profili
+                            if q < 1.0:
+                                cukur = min(1.0, (1.0 - q * q) * 1.25)
+                                h -= cukur * r * 0.16
+                            else:
+                                h += r * 0.045 * (1.0 - (q - 1.0) / 0.35)
         return h
 
     def baslangic_konumu(self):
@@ -1629,6 +1736,7 @@ class GercekciYuzey:
         arazi.setShaderInput("chunk_xz", Vec2(float(x0), float(z0)))
         arazi.setShaderInput("biyom", float(self.biyom))
         arazi.setShaderInput("tumu_modu", 1.0 if self.tumu_modu else 0.0)
+        arazi.setShaderInput("ozel_renk_k", 0.0 if self.dunya else 1.0)
         arazi.setShaderInput("zaman", time.time() % 5000.0)
         arazi.setShaderInput("col_a", self.col_a)
         arazi.setShaderInput("col_b", self.col_b)
@@ -2116,7 +2224,87 @@ class GercekciYuzey:
             self.parcaciklar.append((e, rel))
             self.parcalar.append(e)
 
-    # ---------- her karede (sonsuz atmosfer takibi + LOD chunk akışı + GPU zamanı) ----------
+    # ---------- Astrobiyoloji tabanlı 3B Biyosfer (Flora + Hareketli Yerel Canlılar) ----------
+    def _biyosfer_ve_canlilar_kur(self, sadece_hava=False):
+        """Gezegenin yerçekimi, ışık, su ve yaşam profiline göre 3B flora ve hareketli fauna kurar."""
+        bio = self.bio
+        flora_tip = bio.get("flora_tip", "yok")
+        fauna_tip = bio.get("fauna_tip", "yok")
+        cekimi = float(self.v.get("cekimi", 9.81))
+        # Düşük yerçekiminde uzun/ince, yüksek yerçekiminde bodur/kalın morfoloji!
+        boy_k = max(0.55, min(2.15, (9.81 / max(2.2, cekimi)) ** 0.55))
+        en_k = max(0.65, min(1.85, (cekimi / 9.81) ** 0.35))
+
+        # 1) Flora & Yapılar (tek birleştirilmiş GPU mesh = 1 draw call!)
+        if not sadece_hava and flora_tip != "yok":
+            ft = MeshToplayici()
+            eklendi = False
+            if flora_tip == "mikrop":
+                # Stromatolit / mikrobiyal koloni kümeleri ve hidrotermal bacalar
+                c_kol = (0.18, 0.62, 0.44) if self.biyom != 5.0 else (0.78, 0.44, 0.16)
+                c_ust = (0.42, 0.88, 0.66) if self.biyom != 5.0 else (0.98, 0.88, 0.42)
+                for _ in range(42):
+                    fx, fz = self.R.uniform(-110, 110), self.R.uniform(-110, 110)
+                    if math.hypot(fx, fz) < 10.0 or math.hypot(fx - 8.0, fz - 2.0) < 9.0:
+                        continue
+                    fy = self.yukseklik(fx, fz)
+                    if self.ozel_su_var and fy < SU_SEVIYE - 0.3:
+                        continue
+                    r = self.R.uniform(0.7, 1.9)
+                    h = self.R.uniform(0.5, 1.6)
+                    ft.kutu(fx, fy + h * 0.4, fz, r * 1.4, h, r * 1.4, c_kol)
+                    ft.kutu(fx, fy + h + 0.14, fz, r * 0.9, 0.28, r * 0.9, c_ust)
+                    eklendi = True
+            elif flora_tip in ("biyolumin", "uzayli_orman", "karasal_orman", "uygarlik"):
+                biyo = (flora_tip in ("biyolumin", "uygarlik"))
+                govde_r = (0.28, 0.20, 0.34) if biyo else ((0.30, 0.22, 0.14) if flora_tip == "karasal_orman" else (0.26, 0.28, 0.22))
+                sapka_r1 = (0.24, 0.92, 0.88) if biyo else ((0.16, 0.44, 0.18) if flora_tip == "karasal_orman" else (0.58, 0.26, 0.62))
+                sapka_r2 = (0.96, 0.90, 0.68) if biyo else ((0.24, 0.56, 0.22) if flora_tip == "karasal_orman" else (0.34, 0.72, 0.58))
+                for _ in range(64):
+                    fx, fz = self.R.uniform(-130, 130), self.R.uniform(-130, 130)
+                    if math.hypot(fx, fz) < 12.0 or math.hypot(fx - 8.0, fz - 2.0) < 10.0:
+                        continue
+                    fy = self.yukseklik(fx, fz)
+                    if self.ozel_su_var and fy < SU_SEVIYE + 0.35:
+                        continue
+                    s = self.R.uniform(0.85, 1.45)
+                    h = 3.8 * s * boy_k
+                    w = 0.48 * s * en_k
+                    if flora_tip == "karasal_orman":
+                        ft.cam_agaci(fx, fy, fz, olcek=s * boy_k * 0.85)
+                    else:
+                        # Yerçekimine uyarlı uzaylı mantar / kule-ağaç florası
+                        ft.kutu(fx, fy + h * 0.5, fz, w, h, w, govde_r)
+                        cw = 2.4 * s * en_k
+                        ft.kutu(fx, fy + h + 0.45 * s, fz, cw, 0.9 * s, cw, sapka_r1)
+                        ft.kutu(fx, fy + h + 1.05 * s, fz, cw * 0.65, 0.45 * s, cw * 0.65, sapka_r2)
+                    eklendi = True
+
+                # Zeki uygarlık adayı gezegende ışıklı kubbeli koloni kuleleri
+                if flora_tip == "uygarlik":
+                    for bx, bz in ((-24.0, 26.0), (-8.0, 34.0), (14.0, 32.0), (26.0, 20.0)):
+                        by = self.yukseklik(bx, bz)
+                        if self.ozel_su_var and by < SU_SEVIYE + 0.5:
+                            continue
+                        ft.kutu(bx, by + 3.0, bz, 6.4, 6.0, 6.4, (0.76, 0.82, 0.88))
+                        ft.kutu(bx, by + 6.8, bz, 4.6, 1.8, 4.6, (0.34, 0.66, 0.86))
+                        ft.kutu(bx, by + 8.1, bz, 1.8, 0.8, 1.8, (0.98, 0.92, 0.72))
+                        self.engeller.append((bx - 3.4, bx + 3.4, bz - 3.4, bz + 3.4))
+                        eklendi = True
+
+            if eklendi:
+                fm = ft.olustur()
+                if fm is not None:
+                    f_ent = Entity(parent=self.kok, model=fm, shader=_shader("nesne"))
+                    self._ortak_isik_ver(f_ent)
+                    self.parcalar.append(f_ent)
+
+        # 2) Organik çok-eklemli 3B canlılar ve gerçek fizik motoru (CanliFizikSistemi)
+        self.canli_sistemi = canli_motoru.CanliFizikSistemi(self)
+        self.canli_sistemi.kur(sadece_hava=sadece_hava)
+        self.canlilar = self.canli_sistemi.canlilar
+
+    # ---------- her karede (sonsuz atmosfer takibi + LOD chunk akışı + Organik Canlı Fiziği) ----------
     def guncelle(self, dt=0.016, odak_yerel=None):
         t = time.time() % 5000.0
         for e in self.zamanli_shaderlar:
@@ -2126,6 +2314,9 @@ class GercekciYuzey:
             ent = item["ent"]
             if ent and ent.enabled:
                 ent.setShaderInput("zaman", t)
+
+        if self.canli_sistemi is not None:
+            self.canli_sistemi.guncelle(dt, t, odak_yerel)
 
         if odak_yerel is not None:
             ox, oy, oz = odak_yerel.x, odak_yerel.y, odak_yerel.z
@@ -2168,11 +2359,15 @@ class GercekciYuzey:
             if ent:
                 destroy(ent)
         self.kaya_chunklar.clear()
+        if self.canli_sistemi is not None:
+            self.canli_sistemi.temizle()
+            self.canli_sistemi = None
         for p in self.parcalar:
             if p:
                 destroy(p)
         self.parcalar.clear()
         self.parcaciklar.clear()
+        self.canlilar = []
         self.zamanli_shaderlar.clear()
         self.bulut_katmanlari.clear()
         self.gok_kubbe = None

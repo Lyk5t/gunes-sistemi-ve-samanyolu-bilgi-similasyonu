@@ -124,6 +124,111 @@ def dunya(R, ayri_bulut=True):
     return img.filter(ImageFilter.GaussianBlur(.6)), normal, ozel, None
 
 
+# ---------------- Özel Ekzogezegen / Okyanus Dünyası (Dünya kopyası değil, parametreye özgü!) ----------------
+def ekzo_dunya(R, v, ayri_bulut=True):
+    """Özel oluşturulan yaşanabilir veya okyanus gezegenleri için kimya/su/sıcaklık/ışığa özgü benzersiz harita."""
+    su_orani = max(5.0, min(98.0, float(v.get("su_orani", 65.0))))
+    sicak = float(v.get("sicak", 15.0))
+    basinc = float(v.get("basinc", 1.0))
+    isik = float(v.get("isik", 1.0))
+    kimya = v.get("kimya", "Silikat-Kaya")
+    atm_tip = v.get("atm_tip", "Oksijen-Azot")
+    bio = v.get("biyosfer") or {}
+    skor = int(bio.get("skor", 50))
+
+    yuk = gurultu(R, 7, .62)
+    # Deniz/Okyanus renk paleti (atmosfer ve kimyaya göre)
+    if atm_tip == "Azot-Metan" or sicak < -80.0:
+        d_koyu, d_orta, d_acik, d_sig = (42, 28, 12), (96, 62, 24), (156, 108, 48), (186, 134, 62)
+    elif kimya == "Karbon / Organik":
+        d_koyu, d_orta, d_acik, d_sig = (8, 38, 46), (18, 86, 94), (44, 142, 146), (72, 186, 178)
+    elif kimya == "Demir Oksit":
+        d_koyu, d_orta, d_acik, d_sig = (14, 28, 66), (34, 64, 118), (68, 114, 162), (96, 148, 176)
+    else:
+        d_koyu, d_orta, d_acik, d_sig = (8, 30, 84), (20, 74, 148), (52, 126, 196), (70, 174, 198)
+
+    # Kara / Bitki örtüsü renk paleti (yaşam, ışık ve yüzeye göre özgün!)
+    if skor < 20:
+        # Yaşam yok: çıplak mineral/kaya kıtaları
+        if kimya == "Demir Oksit":
+            k_koyu, k_orta, k_acik = (82, 38, 24), (148, 76, 48), (204, 136, 96)
+        elif kimya == "Karbon / Organik":
+            k_koyu, k_orta, k_acik = (36, 36, 40), (74, 72, 76), (124, 120, 124)
+        else:
+            k_koyu, k_orta, k_acik = (68, 64, 58), (126, 118, 106), (184, 174, 158)
+    elif isik <= 0.55 or atm_tip == "CO2 Sera":
+        # Loş yıldız / kalın sera: koyu bordo-mor ve turkuaz biyolüminesans ekzo-flora
+        k_koyu, k_orta, k_acik = (58, 24, 64), (108, 48, 92), (168, 112, 136)
+    elif kimya == "Demir Oksit":
+        # Demir oksitli yaşanabilir dünya: kızıl-pas kaya + zeytin-amber flora
+        k_koyu, k_orta, k_acik = (78, 56, 34), (138, 92, 48), (196, 148, 94)
+    elif kimya == "Karbon / Organik":
+        # Karbon zengin dünya: koyu yeşim-zümrüt ormanlar + obsidyen sırtlar
+        k_koyu, k_orta, k_acik = (18, 58, 48), (44, 112, 86), (118, 166, 132)
+    elif kimya == "Bazalt-Volkanik":
+        k_koyu, k_orta, k_acik = (44, 34, 32), (88, 72, 54), (146, 126, 86)
+    elif kimya == "Kükürt-Tuz":
+        k_koyu, k_orta, k_acik = (68, 74, 32), (124, 134, 58), (204, 198, 112)
+    else:
+        # Özgün altın-zeytin / zümrüt doğal kıtalar (Dünya'nın birebir yeşili değil)
+        k_koyu, k_orta, k_acik = (28, 76, 52), (92, 132, 68), (194, 168, 114)
+
+    deniz = ImageOps.colorize(gurultu(R, 4, .52), d_koyu, d_acik, mid=d_orta)
+    kara = ImageOps.colorize(gurultu(R, 6, .58), k_koyu, k_acik, mid=k_orta)
+    dag = gurultu(R, 5, .6).point(lambda p: max(0, p - 148) * 2)
+    kara = ImageChops.screen(kara, Image.merge("RGB", (dag, dag, dag)).point(lambda p: p // 3))
+
+    # Su oranına göre gerçek kıta/okyanus eşiği (%92 su -> küçük takımadalar, %35 su -> dev kıtalar)
+    esik = int(max(78, min(215, 72 + su_orani * 1.38)))
+    maske = yuk.point(lambda p: 255 if p > esik else 0).filter(ImageFilter.GaussianBlur(1.5))
+    sig = yuk.point(lambda p: 255 if (esik - 12) < p <= esik else 0).filter(ImageFilter.GaussianBlur(4)).point(lambda p: p // 2)
+    deniz = Image.composite(Image.new("RGB", (W, H), d_sig), deniz, sig)
+    img = Image.composite(kara, deniz, maske)
+
+    # Sıcaklığa bağlı kutup buz kapağı
+    grad = Image.linear_gradient("L").resize((W, H))
+    enlem = ImageChops.difference(grad, Image.new("L", (W, H), 128)).point(lambda p: min(255, p * 2))
+    s = ImageChops.add(enlem, gurultu(R, 5, .6).point(lambda p: p // 5))
+    buz_esik = int(max(135, min(275, 224 + (sicak - 12.0) * 1.8)))
+    kap = s.point(lambda p: 255 if p > buz_esik + 18 else (int((p - buz_esik) * 14) if p > buz_esik else 0)).filter(ImageFilter.GaussianBlur(1.3))
+    img = Image.composite(Image.new("RGB", (W, H), (238, 246, 255)), img, kap)
+
+    # Kullanıcı tanımlı bulut örtüsü (%) varsa doğrudan uygula, yoksa basınç ve su oranından hesapla
+    if "bulut_oran" in v and basinc >= 0.03:
+        bulut_k = max(0.0, min(1.0, float(v["bulut_oran"]) / 100.0))
+    else:
+        bulut_k = max(0.0, min(1.0, (basinc / 1.4) * (0.25 + 0.75 * su_orani / 100.0)))
+    bulut_esik = int(172 - bulut_k * 44)
+    bulut = gurultu(R, 7, .6, boy=1.35).point(lambda p: int(max(0, min(255, (p - bulut_esik) * 3.1)) * min(0.88, 0.25 + bulut_k * 0.65)))
+    bulut = ImageChops.multiply(bulut, enlem.point(lambda p: 255 - int(p * .70)))
+
+    ykl = maske.point(lambda p: p).filter(ImageFilter.GaussianBlur(1))
+    kabar = ImageChops.multiply(yuk.point(lambda p: max(0, p - max(90, esik - 20)) * 2), ykl)
+    normal = normal_harita(kabar.filter(ImageFilter.GaussianBlur(1.0)), 1.15)
+    okyanus = ImageChops.multiply(ImageOps.invert(maske), ImageOps.invert(kap))
+
+    # Gece ışıkları yalnızca Zeki Uygarlık Adayı (%80+) dünyalarda oluşur
+    sehir = Image.new("L", (W, H), 0)
+    if skor >= 80 and atm_tip == "Oksijen-Azot":
+        kume = gurultu(R, 4, .55).point(lambda p: 255 if p > 115 else 0).filter(ImageFilter.GaussianBlur(6))
+        ds = ImageDraw.Draw(sehir)
+        kara_px, kume_px, kap_px = maske.load(), kume.load(), kap.load()
+        for _ in range(int(W * H / 480)):
+            x, y = R.randrange(W), R.randrange(H)
+            if kara_px[x, y] > 200 and kume_px[x, y] > 160 and kap_px[x, y] < 40:
+                r = R.choice((.7, 1.0, 1.4)) * W / 1536
+                ds.ellipse((x - r, y - r, x + r, y + r), fill=R.randint(130, 235))
+        sehir = sehir.filter(ImageFilter.GaussianBlur(.9)).point(lambda p: min(255, p * 2))
+
+    ozel = Image.merge("RGB", (okyanus, sehir, Image.new("L", (W, H), 0)))
+    if ayri_bulut:
+        beyaz = Image.new("L", (W, H), 255)
+        bulut_rgba = Image.merge("RGBA", (beyaz, beyaz, beyaz, bulut))
+        return img.filter(ImageFilter.GaussianBlur(.6)), normal, ozel, bulut_rgba
+    img = Image.composite(Image.new("RGB", (W, H), (255, 255, 255)), img, bulut)
+    return img.filter(ImageFilter.GaussianBlur(.6)), normal, ozel, None
+
+
 # ---------------- gaz devleri ----------------
 def gaz(R, pal, bant=.55, leke=None, firtina=26):
     koyu, orta, acik = pal
@@ -274,7 +379,9 @@ def doku_uret(v, ayri_bulut=True):
     """Bir gezegen için tüm haritaları üretir: renk, normal, ozel (okyanus/şehir), bulut, bump."""
     ad, tip = v["ad"], (v.get("doku") or "gaz")
     boyut(v.get("boyut", BOYUT.get(ad, 1536)))
-    R = random.Random(sum(map(ord, ad)) * 7919)
+    tohum_str = f"{ad}|{v.get('kimya', '')}|{v.get('su_orani', '')}|{v.get('sicak', '')}|{v.get('tur_ad', '')}"
+    tohum = sum(map(ord, ad)) * 7919 if ad in PALET or ad == "Dünya" else (sum((i + 1) * ord(c) for i, c in enumerate(tohum_str)) * 1009)
+    R = random.Random(tohum)
     ana = hex_rgb(v["renk"])
     if v.get("palet"):
         pal = tuple(hex_rgb(c) for c in v["palet"])
@@ -284,10 +391,14 @@ def doku_uret(v, ayri_bulut=True):
         pal = (ton(ana, .55), ana, ton(ana, 1.35))
     s = SimpleNamespace(renk=None, normal=None, ozel=None, bulut=None, bump=0.0)
     if tip == "dunya":
-        s.renk, s.normal, s.ozel, s.bulut = dunya(R, ayri_bulut)
-        s.bump = 0.8
+        if ad == "Dünya":
+            s.renk, s.normal, s.ozel, s.bulut = dunya(R, ayri_bulut)
+        else:
+            s.renk, s.normal, s.ozel, s.bulut = ekzo_dunya(R, v, ayri_bulut)
+        s.bump = 0.85
     elif tip == "kaya":
-        s.renk, s.normal = kaya(R, pal, krater=60 if ad == "Mars" else 110, kutup=(ad == "Mars"))
+        kutup_var = (ad == "Mars") or (ad not in PALET and float(v.get("sicak", 0)) < -10.0 and float(v.get("su_orani", 0)) > 15.0)
+        s.renk, s.normal = kaya(R, pal, krater=60 if ad == "Mars" else 110, kutup=kutup_var)
         s.bump = 1.0
     else:
         s.renk = gaz(R, pal, **GAZ_AYAR.get(ad, dict(bant=.5)))
