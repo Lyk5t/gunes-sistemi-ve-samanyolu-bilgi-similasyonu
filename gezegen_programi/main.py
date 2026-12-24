@@ -459,12 +459,37 @@ class Uygulama(Entity):
         except Exception:
             pass
 
+    def tum_cisimler(self):
+        """Tüm gezegenleri ve onların etkileşimli 3B uydularını birlikte döndürür."""
+        for g in self.gezegenler:
+            yield g
+            for u in getattr(g, "uydular", ()):
+                yield u
+
+    def aktif_ana_gezegen(self):
+        if self.secili is None:
+            return None
+        return self.secili.ana_gezegen if getattr(self.secili, "uydu_mu", False) else self.secili
+
+    def uydu_yorungelerini_guncelle(self):
+        aktif_ana = self.aktif_ana_gezegen()
+        gorunur_mod = not (self.yuzey_modu or self.gecis_aktif)
+        for g in self.gezegenler:
+            goster = gorunur_mod and (aktif_ana is g)
+            for u in getattr(g, "uydular", ()):
+                u.yorunge.enabled = goster
+                if goster:
+                    u.yorunge.color = hx(u.v["renk"], 0.72 if self.secili is u else 0.28)
+
     # ================= model işlemleri =================
     def ekle(self, v, ozel=False):
         g = Gezegen3B(v, ozel, len(self.gezegenler))
         self.gezegenler.append(g)
         self.etiketler[g] = Yazi(parent=camera.ui, text=v["ad"], origin=(0, 0), scale=2.0,
                                  color=hx(v["renk"], 1, 1.15))
+        for u in getattr(g, "uydular", ()):
+            self.etiketler[u] = Yazi(parent=camera.ui, text=u.v["ad"], origin=(0, 0), scale=1.35,
+                                     color=hx(u.v["renk"], 0.92, 1.12), enabled=False)
         return g
 
     def kaydet(self):
@@ -496,11 +521,11 @@ class Uygulama(Entity):
 
         self.canli_grup = Entity(parent=ui)
         self.p_canli_baslik = Yazi(parent=self.canli_grup, text="CANLI ATMOSFER VERİSİ (simüle)",
-                                   position=(self.PX, -.115), scale=.72, color=SOLUK)
+                                   position=(self.PX, -.084), scale=.70, color=SOLUK)
         self.satirlar = []
         for i, (ad, _, birim, _, renk) in enumerate(CANLI):
-            y = -.158 - i * .085
-            t = Yazi(parent=self.canli_grup, text=" ", position=(self.PX, y), scale=.76, color=hx(renk, 1, 1.15))
+            y = -.110 - i * .048
+            t = Yazi(parent=self.canli_grup, text=" ", position=(self.PX, y), scale=.72, color=hx(renk, 1, 1.15))
             e = Entity(parent=self.canli_grup, color=hx(renk))
             self.satirlar.append((t, e, y))
 
@@ -788,9 +813,10 @@ class Uygulama(Entity):
         x = sol_x
         yazi_olcek = max(0.66, min(1.25, self.ust_menu_yazi_olcegi * (0.84 if w >= 0.072 else 0.72)))
 
+        aktif_ana = self.aktif_ana_gezegen()
         for i, (t, g, renk) in enumerate(ad):
             gw = bas_w if i == 0 else w
-            secili = g is self.secili
+            secili = (g is self.secili) or (g is not None and g is aktif_ana)
             renk_btn = Color(.13, .19, .30, .96) if secili else Color(.055, .075, .13, .88)
             b = Dugme(
                 parent=camera.ui,
@@ -906,9 +932,13 @@ class Uygulama(Entity):
             self.serbest_merkez = Vec3(0, 0, 0)          # "Güneş Sistemi" = merkeze bak
             self.dist_h = self.dmax * 1.7
         elif degisti or uzaklik_sifirla:
-            self.dist_h = max(g.r * 5, 2.5)              # aynı gezegene tekrar tıklayınca zoom bozulmaz
+            if getattr(g, "uydu_mu", False):
+                self.dist_h = max(g.r * 5.8, 0.42)
+            else:
+                self.dist_h = max(g.r * 5, 2.5)          # aynı gezegene tekrar tıklayınca zoom bozulmaz
         if degisti or g is None or self.pan_ofset.length() > 1e-4:
             self.odak_gecisi_baslat()
+        self.uydu_yorungelerini_guncelle()
         self.butonlari_yenile()
         self.panel_yenile()
         if g is not None:
@@ -985,6 +1015,18 @@ class Uygulama(Entity):
         else:
             self.yh_ipucu.text = "Yakında toplanabilir numune yok! Bir kaya, buz veya lava yaklaşın."
 
+    def secili_yuzeye_in(self, g):
+        """Bilgi panelindeki kısayol düğmesinden doğrudan seçili gezegen/uydu yüzeyine iner."""
+        if g is None:
+            return
+        self.sag_tik_gezegen = g
+        self.mevcut_bolgeler = gezegen_bolgeleri(g.v)
+        self.secili_bolge = "Otomatik"
+        self.algilanan_bolge = self.mevcut_bolgeler[2] if len(self.mevcut_bolgeler) > 2 else "Otomatik"
+        self.algilanan_hit_rgb = None
+        self.secili_zaman = "Gündüz"
+        self.yuzey_modunu_baslat()
+
     def yuzey_modunu_baslat(self):
         self.sag_tik_menu.enabled = False
         self.yz.kapat()
@@ -1001,6 +1043,7 @@ class Uygulama(Entity):
         self.gecis_t = 0.0
         self.gecis_perde.enabled = True
         self.gecis_perde.color = Color(0, 0, 0, 0)
+        self.uydu_yorungelerini_guncelle()
 
         for b in self.btn:
             b.enabled = False
@@ -1152,7 +1195,10 @@ class Uygulama(Entity):
         self.pos_w = 0.0
         self.odak_w = 1.0
         self.pan_ofset = Vec3(0, 0, 0)
-        self.dist_h = max(self.hedef_yuzey_gezegen.r * 5, 2.5)
+        if getattr(self.hedef_yuzey_gezegen, "uydu_mu", False):
+            self.dist_h = max(self.hedef_yuzey_gezegen.r * 5.8, 0.42)
+        else:
+            self.dist_h = max(self.hedef_yuzey_gezegen.r * 5, 2.5)
         self.dist = self.dist_h
         self.w_yat = self.w_dik = 0.0
         self.yon_hedef = None
@@ -1208,6 +1254,10 @@ class Uygulama(Entity):
         if g == self.dunya_ref:
             self.dunya_ref = None
         self.sec(None)
+        for u in getattr(g, "uydular", ()):
+            et = self.etiketler.pop(u, None)
+            if et:
+                destroy(et)
         destroy(self.etiketler.pop(g))
         g.sil()
         self.gezegenler.remove(g)
@@ -1256,7 +1306,7 @@ class Uygulama(Entity):
                 self.yuzey_hizala = True
             elif key == "space" and not self.ucus_modu and self.yerde_mi:
                 v = self.hedef_yuzey_gezegen.v
-                cekim = v.get("cekimi", YERCEKIMI_TABLOSU.get(v["ad"], 9.81))
+                cekim = max(0.85, float(v.get("cekimi", YERCEKIMI_TABLOSU.get(v["ad"], 9.81))))
                 oran = max(0.25, cekim / 9.81)
                 self.astronot_vy = 7.5 / math.sqrt(oran)
                 self.yerde_mi = False
@@ -1354,18 +1404,40 @@ class Uygulama(Entity):
             return
 
         v = g.v
+        uydu_mu = bool(getattr(g, "uydu_mu", False))
         self.p_serit.color = hx(v["renk"])
         self.p_ad.text, self.p_ad.color = v["ad"], hx(v["renk"], 1, 1.15)
         aciklama = metni_sar(v["bilgi"], 36)
         self.p_bilgi.text = aciklama
         satir = len(aciklama.split("\n"))
-        self.p_stat.position = (self.PX, max(.08, .335 - satir * .024 - .02))
-        km = f"{v['yaricap_km']:,.0f}".replace(",", " ")
-        self.p_stat.text = (f"Yarıçap: {km} km\nGüneş’e uzaklık: {v['au']} AU\n"
-                            f"Yörünge periyodu: {v['periyot']} gün\nBilinen uydu: {v['uydu']}")
+        self.p_stat.position = (self.PX, max(.09, .335 - satir * .024 - .015))
+        km = f"{v['yaricap_km']:,.1f}".replace(",", " ") if v["yaricap_km"] < 20 else f"{v['yaricap_km']:,.0f}".replace(",", " ")
+        if uydu_mu:
+            cek = v.get("cekimi", 0.0)
+            ters_not = " (ters)" if v.get("ters") else ""
+            self.p_stat.text = (f"Ana gezegen: {v['ana_gezegen']} | Yarıçap: {km} km\n"
+                                f"Yörünge periyodu: {v['periyot']} gün{ters_not}\n"
+                                f"Yerçekimi: {cek:.3f} m/s² | Sıcaklık: {v['sicak']} °C")
+        else:
+            self.p_stat.text = (f"Yarıçap: {km} km | Uzaklık: {v['au']} AU\n"
+                                f"Yörünge periyodu: {v['periyot']} gün | Bilinen uydu: {v['uydu']}")
         self.p_atm.enabled = True
         self.p_atm.color = hx(v["renk"], 1, 1.15)
         self.canli_grup.enabled = True
+
+        # Üst sağda hızlı aksiyon düğmeleri: "Yüzeyi Gez" (+ uydu seçiliyse ana gezegene dönüş)
+        sag_x = self.panel_w / 2.0 - 0.088
+        self.dyn.append(Dugme(
+            parent=ui, text="Yüzeyi Gez", position=(sag_x, .358), scale=(.136, .030),
+            text_size=0.72, color=Color(.14, .46, .34, .95),
+            on_click=lambda g=g: self.secili_yuzeye_in(g),
+        ))
+        if uydu_mu:
+            ana = g.ana_gezegen
+            self.dyn.append(Dugme(
+                parent=ui, text=f"Geri: {ana.v['ad']}", position=(sag_x - 0.138, .358), scale=(.128, .030),
+                text_size=0.68, color=TEMA_KART, on_click=lambda a=ana: self.sec(a, True),
+            ))
 
         top = sum(y for _, y in v["gazlar"])
         bar_w = self.panel_w - 0.055
@@ -1373,14 +1445,39 @@ class Uygulama(Entity):
         for i, (a, y) in enumerate(v["gazlar"]):
             c = hx(gezegenler.GAZ_RENK.get(a, PALET[i % len(PALET)])) if hasattr(gezegenler, 'GAZ_RENK') else hx(PALET[i % len(PALET)])
             w = y / top * bar_w
-            self.dyn.append(Entity(parent=ui, model="quad", color=c, scale=(w, .016),
-                                   origin=(-.5, 0), position=(x, -.018, -.01)))
+            self.dyn.append(Entity(parent=ui, model="quad", color=c, scale=(w, .014),
+                                   origin=(-.5, 0), position=(x, -.016, -.01)))
             x += w
-            lx, ly = self.PX + (i % 2) * (bar_w * 0.5), -.045 - (i // 2) * .030
-            self.dyn.append(Entity(parent=ui, model="quad", color=c, scale=(.011, .011),
-                                   position=(lx + .005, ly - .009, -.01)))
+            lx, ly = self.PX + (i % 2) * (bar_w * 0.5), -.038 - (i // 2) * .024
+            self.dyn.append(Entity(parent=ui, model="quad", color=c, scale=(.010, .010),
+                                   position=(lx + .005, ly - .008, -.01)))
             self.dyn.append(Yazi(parent=ui, text=f"{a} %{y / top * 100:.1f}",
-                                 position=(lx + .018, ly), scale=.74, color=YAZI))
+                                 position=(lx + .017, ly), scale=.68, color=YAZI))
+
+        # Alt bölüm: Ana gezegenin etkileşimli uyduları (tek tıkla seç ve odaklan)
+        ana_g = g.ana_gezegen if uydu_mu else g
+        u_list = getattr(ana_g, "uydular", [])
+        if u_list:
+            baslik_t = f"{ana_g.v['ad'].upper()} UYDULARI ({len(u_list)} büyük uydu)"
+            self.dyn.append(Yazi(parent=ui, text=baslik_t, position=(self.PX, -.266), scale=.68, color=TEMA_ALTIN))
+            sutun = 4 if len(u_list) >= 4 else max(1, len(u_list))
+            bos = 0.006
+            bw = (bar_w - bos * (sutun - 1)) / sutun
+            bh = 0.025 if len(u_list) <= 8 else 0.022
+            satir_adim = 0.030 if len(u_list) <= 8 else 0.027
+            for idx, u in enumerate(u_list):
+                r_i, c_i = divmod(idx, sutun)
+                bx = self.PX + bw * 0.5 + c_i * (bw + bos)
+                by = -.300 - r_i * satir_adim
+                sec_u = (self.secili is u)
+                btn_c = Color(.18, .32, .48, .96) if sec_u else Color(.08, .11, .18, .92)
+                self.dyn.append(Dugme(
+                    parent=ui, text=u.v["ad"], position=(bx, by), scale=(bw, bh),
+                    text_size=0.62 if len(u.v["ad"]) > 7 else 0.68,
+                    color=btn_c,
+                    text_color=hx(u.v["renk"], 1, 1.25) if sec_u else YAZI,
+                    on_click=lambda u=u: self.sec(u, True),
+                ))
 
     def canli(self):
         g = self.secili
@@ -1391,7 +1488,7 @@ class Uygulama(Entity):
             h = L["h"]
             lo, hi = min(h), max(h)
             r = (hi - lo) or 1
-            e.model = Mesh(vertices=[Vec3(self.PX + i / 39 * bar_w, y - .075 + (v - lo) / r * .045, -.02)
+            e.model = Mesh(vertices=[Vec3(self.PX + i / 39 * bar_w, y - .038 + (v - lo) / r * .022, -.02)
                                      for i, v in enumerate(h)], mode="line", thickness=2)
 
     # ================= KAMERA SİSTEMİ (Universe Sandbox tarzı, kutupsuz trackball) =================
@@ -1419,7 +1516,7 @@ class Uygulama(Entity):
         return not (self.form.enabled or self.ayar_menu.enabled or self.hak.enabled or (yz and yz.acik()))
 
     def min_mesafe(self):
-        return max(0.8, self.secili.r * 1.55) if self.secili else 2.0
+        return max(0.18, self.secili.r * 1.85) if self.secili else 2.0
 
     def maks_mesafe(self):
         return max(400.0, self.dmax * 4)
@@ -1428,9 +1525,9 @@ class Uygulama(Entity):
         self.dist_h = max(self.min_mesafe(), min(self.maks_mesafe(), self.dist_h * oran))
 
     def odaklan(self, g):
-        """Çift tık: gezegeni ortala ve yüzeye yakın bir mesafeye uç."""
+        """Çift tık: gezegeni veya uyduyu ortala ve yüzeye yakın bir mesafeye uç."""
         self.sec(g)
-        self.dist_h = max(self.min_mesafe(), g.r * 2.8)
+        self.dist_h = max(self.min_mesafe(), g.r * 3.0)
 
     def gorunumu_sifirla(self):
         self.yon_hedef = yon_yaw_pitch(25.0, 35.0)
@@ -1566,7 +1663,7 @@ class Uygulama(Entity):
         return dx, dy
 
     def gezegen_tiklandi(self):
-        for g in self.gezegenler:
+        for g in self.tum_cisimler():
             if mouse.hovered_entity in (g.govde, g.bulut, g.atm):
                 simdi = time.time()
                 if g is self.son_tik_gezegen and simdi - self.son_tik_zamani < 0.4:
@@ -1580,7 +1677,7 @@ class Uygulama(Entity):
 
     def sag_tik_menusu(self):
         hedef_g = None
-        for g in self.gezegenler:
+        for g in self.tum_cisimler():
             if mouse.hovered_entity in (g.govde, g.bulut, g.atm):
                 hedef_g = g
                 break
@@ -1919,7 +2016,7 @@ class Uygulama(Entity):
             if self.yuzey_motor:
                 self.yuzey_motor.guncelle(sdt, self.astronot.position)
             v = self.hedef_yuzey_gezegen.v
-            cekim = v.get("cekimi", YERCEKIMI_TABLOSU.get(v["ad"], 9.81))
+            cekim = max(0.85, float(v.get("cekimi", YERCEKIMI_TABLOSU.get(v["ad"], 9.81))))
             ruzgar = v.get("ruzgar", 10)
 
             ileri_x = -math.sin(math.radians(self.yuzey_yaw))
@@ -2120,11 +2217,19 @@ class Uygulama(Entity):
                 self.siren_caliyor = False
 
         sag_panel_sol = (window.aspect_ratio / 2.0 - self.panel_w - 0.02) if self.sag_panel_grup.enabled else 9.0
+        aktif_ana = self.aktif_ana_gezegen()
         for g, t in self.etiketler.items():
             p = g.govde.position
+            uydu_mu = bool(getattr(g, "uydu_mu", False))
+            if uydu_mu:
+                ana = g.ana_gezegen
+                gor_uydu = (aktif_ana is ana) or ((Vec3(*p) - camera.world_position).length() < ana.r * 16.0)
+                if not gor_uydu:
+                    t.enabled = False
+                    continue
             if (Vec3(*p) - camera.world_position).dot(camera.forward) > 0 and not self.yuzey_modu and not self.gecis_aktif:
                 sp = g.govde.screen_position
-                y_offset = 0.05 + (g.r * 0.015)
+                y_offset = (0.032 + g.r * 0.02) if uydu_mu else (0.05 + g.r * 0.015)
                 t.position = (sp[0], sp[1] + y_offset)
                 t.enabled = (sp[0] < sag_panel_sol) and (abs(sp[1] + y_offset) < 0.42)
             else:

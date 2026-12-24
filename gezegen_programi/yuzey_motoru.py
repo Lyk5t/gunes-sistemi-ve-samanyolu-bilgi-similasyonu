@@ -36,6 +36,8 @@ GAZ_DEVLERI = {"Jüpiter", "Satürn", "Uranüs", "Neptün"}
 
 
 def gaz_devi_mi(v):
+    if v.get("uydu_mu"):
+        return False
     ad = v["ad"]
     if ad in KAYALIK:
         return False
@@ -45,10 +47,19 @@ def gaz_devi_mi(v):
 
 
 def gezegen_bolgeleri(v):
-    """Gezegen için mantıklı ve tutarlı iniş bölgelerinin listesini döndürür.
+    """Gezegen veya uydu için mantıklı ve tutarlı iniş bölgelerinin listesini döndürür.
     En başta her zaman 'Otomatik' (tıklanan noktaya birebir iniş) ve 'Tümü' (tüm biyomlar) bulunur.
     """
     ad = v["ad"]
+    if v.get("uydu_mu"):
+        tip = v.get("yuzey_tip", "regolit")
+        if tip == "lav":
+            return ["Otomatik", "Tümü", "Lav Gölü & Kaldera", "Kükürt Ovası"]
+        if tip == "metan":
+            return ["Otomatik", "Tümü", "Metan Denizi Kıyısı", "Turuncu Kumul & Buz"]
+        if tip == "buz":
+            return ["Otomatik", "Tümü", "Buzul Ovası", "Çatlaklı Buz Kanyonu"]
+        return ["Otomatik", "Tümü", "Krater Vadisi", "Tozlu Regolit Ovası"]
     if ad == "Dünya":
         return ["Otomatik", "Tümü", "Ilıman Kıyı Şehri", "Kutup Buzulu", "Dağlık Doğa & Yayla", "Açık Okyanus"]
     if ad == "Mars":
@@ -155,6 +166,16 @@ def bolge_algila(gezegen, hit_world_pos=None):
             except Exception:
                 pass
         return ("Dağlık Doğa & Yayla" if abs(lat_deg) >= 44.0 else "Ilıman Kıyı Şehri"), zaman_dilimi, lat_deg, hit_rgb
+
+    if v.get("uydu_mu"):
+        tip = v.get("yuzey_tip", "regolit")
+        if tip == "lav":
+            return ("Lav Gölü & Kaldera" if abs(lat_deg) < 38.0 else "Kükürt Ovası"), zaman_dilimi, lat_deg, hit_rgb
+        if tip == "metan":
+            return ("Metan Denizi Kıyısı" if abs(lat_deg) >= 35.0 else "Turuncu Kumul & Buz"), zaman_dilimi, lat_deg, hit_rgb
+        if tip == "buz":
+            return ("Çatlaklı Buz Kanyonu" if abs(lat_deg) < 35.0 else "Buzul Ovası"), zaman_dilimi, lat_deg, hit_rgb
+        return ("Krater Vadisi" if abs(lat_deg) >= 30.0 else "Tozlu Regolit Ovası"), zaman_dilimi, lat_deg, hit_rgb
 
     if ad == "Mars":
         if abs(lat_deg) >= 65.0 or (abs(lat_deg) >= 55.0 and hit_rgb and min(hit_rgb) > 0.75):
@@ -1060,6 +1081,7 @@ class GercekciYuzey:
         self.sehir_var = (self.dunya and (self.bolge == "Ilıman Kıyı Şehri" or self.tumu_modu))
         self.okyanus_modu = (self.dunya and self.bolge == "Açık Okyanus")
         self.kutup_modu = ("Kutup" in self.bolge)
+        self.metan_denizi = (v.get("yuzey_tip") == "metan" and ("Metan" in self.bolge or self.tumu_modu))
         self.platform_modu = self.gaz or self.okyanus_modu
 
         self._tohum = sum(map(ord, self.ad + self.bolge)) * 997 + 19
@@ -1095,8 +1117,10 @@ class GercekciYuzey:
                     self._kutup_buzullari_kur(sadece_kuzey=True)
             elif self.dunya and not self.kutup_modu:
                 self._dunya_doga_kur()
-            elif self.kutup_modu:
+            elif self.kutup_modu or v.get("yuzey_tip") == "buz":
                 self._kutup_buzullari_kur()
+            elif self.metan_denizi:
+                self._su_kur(-440.0, 440.0)
             self._cevre_ve_numuneler_kur()
             self._kayalik_ucan_platform_kur()
         self._hava_parcaciklari_kur()
@@ -1110,7 +1134,12 @@ class GercekciYuzey:
         bilgi = v.get("bilgi", "").lower()
 
         ana = hex_rgb(v["renk"])
-        pal = tuple(hex_rgb(c) for c in PALET[ad]) if ad in PALET else (ton(ana, 0.45), ana, ton(ana, 1.35))
+        if v.get("palet"):
+            pal = tuple(hex_rgb(c) for c in v["palet"])
+        elif ad in PALET:
+            pal = tuple(hex_rgb(c) for c in PALET[ad])
+        else:
+            pal = (ton(ana, 0.45), ana, ton(ana, 1.35))
         self.col_a = Vec3(*(c / 255.0 for c in pal[0]))
         self.col_b = Vec3(*(c / 255.0 for c in pal[1]))
         self.col_c = Vec3(*(c / 255.0 for c in pal[2]))
@@ -1217,29 +1246,44 @@ class GercekciYuzey:
             self.yildiz_k = 0.55 if self.gece_k > 0.8 else 0.0
             self.bulut_k, self.bulut_col = 0.85, self.col_c * k_g
         else:
-            if self.kutup_modu or sicak <= -35 or "buz" in bilgi:
+            ytip = v.get("yuzey_tip")
+            if ytip == "lav":
+                self.biyom = 5.0
+                self.gen, self.olcek, self.krater_n = 16.0, 52.0, 6
+            elif ytip == "metan":
+                self.biyom = 2.0
+                self.gen, self.olcek, self.krater_n = 15.0, 56.0, 3
+            elif ytip == "buz":
                 self.biyom = 4.0
+                self.gen, self.olcek, self.krater_n = (19.0 if "Kanyon" in self.bolge else 13.0), 54.0, 9
+            elif ytip == "regolit":
+                self.biyom = 1.0
+                self.gen, self.olcek, self.krater_n = 13.0, 48.0, (20 if "Krater" in self.bolge else 13)
+            elif self.kutup_modu or sicak <= -35 or "buz" in bilgi:
+                self.biyom = 4.0
+                self.gen, self.olcek, self.krater_n = 15.0, 55.0, (14 if "Krater" in self.bolge else 7)
             elif sicak >= 140 or "lav" in bilgi:
                 self.biyom = 5.0
+                self.gen, self.olcek, self.krater_n = 15.0, 55.0, (14 if "Krater" in self.bolge else 7)
             else:
                 self.biyom = 3.0 if atm_k > 0.15 else 1.0
-            self.gen, self.olcek, self.krater_n = 15.0, 55.0, (14 if "Krater" in self.bolge else 7)
+                self.gen, self.olcek, self.krater_n = 15.0, 55.0, (14 if "Krater" in self.bolge else 7)
             ar = hex_rgb(v.get("atm_renk", v["renk"]))
             base = Vec3(*(c / 255.0 for c in ar))
             k_g = 0.30 if self.gece_k > 0.8 else 1.0
             if atm_k < 0.12:
                 self.zenit, self.ufuk = Vec3(0.01, 0.015, 0.03), Vec3(0.03, 0.04, 0.06)
-                self.yildiz_k, self.bulut_k = 0.95, 0.0
-                self.fog_near, self.fog_far = 80.0, 235.0
+                self.yildiz_k, self.bulut_k = 0.98, 0.0
+                self.fog_near, self.fog_far = 85.0, 240.0
             else:
                 self.zenit = base * (0.45 * k_g)
                 self.ufuk = Vec3(min(1, base.x * 0.85 + 0.12), min(1, base.y * 0.85 + 0.12), min(1, base.z * 0.85 + 0.12)) * k_g
                 self.yildiz_k = 0.80 if self.gece_k > 0.8 else max(0.0, 0.35 - atm_k)
-                self.bulut_k = min(0.7, atm_k * 0.8)
-                self.fog_near, self.fog_far = 32.0, 170.0
+                self.bulut_k = min(0.85, atm_k * 0.95)
+                self.fog_near, self.fog_far = (22.0, 125.0) if ytip == "metan" else (34.0, 175.0)
             self.sun_dir = Vec3(0.55, 0.50, 0.66).normalized()
             self.sun_col = Vec3(1.0, 0.94, 0.85) * max(0.50, min(1.2, 1.15 / (au ** 0.3))) * k_g
-            self.amb_col = self.ufuk * 0.35 + Vec3(0.10, 0.10, 0.12)
+            self.amb_col = self.ufuk * 0.35 + Vec3(0.14, 0.14, 0.16)
             self.bulut_col = self.col_c * k_g
 
         self.sun_size = max(1.2, min(18.0, 5.2 / (au ** 0.65)))

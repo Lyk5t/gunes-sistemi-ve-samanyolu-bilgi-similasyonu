@@ -10,6 +10,7 @@ from ursina.color import Color
 
 import dokular
 from dokular import hex_rgb
+import uydular
 
 try:   # eksen eğikliği için (panda3d, ursina ile birlikte gelir)
     from panda3d.core import Quat
@@ -457,13 +458,12 @@ class Gezegen3B:
                 self.halka.rotation_x = self.egim
             self.parcalar.append(self.halka)
 
-        # uydular
+        # 29 büyük ve adlandırılmış etkileşimli uydu (Uydu3B)
+        self.uydular = []
         self.aylar = []
-        for ad, km, mesafe, per, renk in ozellik(v, "aylar", []):
-            mr = max(.06, self.r * km / v["yaricap_km"])
-            uv_ = {"ad": ad, "renk": renk, "doku": "kaya", "boyut": 1024}
-            e = kure(uv_, mr, dok=dokular.doku_uret(uv_, ayri_bulut=False))
-            self.aylar.append((e, mesafe * self.r + (self.r if self.halka else 0), per, random.random() * 6.28))
+        for idx, uv in enumerate(uydular.gezegen_uydulari(v["ad"])):
+            u = Uydu3B(self, uv, idx)
+            self.uydular.append(u)
 
         pts = [Vec3(math.cos(i / 128 * 6.2832) * self.d, 0, math.sin(i / 128 * 6.2832) * self.d)
                for i in range(129)]
@@ -498,9 +498,8 @@ class Gezegen3B:
         p = Vec3(math.cos(a) * self.d, 0, math.sin(a) * self.d)
         for o in self.parcalar:
             o.position = p
-        for e, mesafe, per, faz in self.aylar:
-            b = T / per * 2 * math.pi + faz
-            e.position = p + Vec3(math.cos(b) * mesafe, 0, math.sin(b) * mesafe)
+        for u in self.uydular:
+            u.guncelle(T, dt, donsun, p)
         if donsun:
             self.aci = (self.aci + dt * self.donme_hizi) % 360
         if self.q_ok:
@@ -527,5 +526,120 @@ class Gezegen3B:
             L["h"].pop(0)
 
     def sil(self):
+        for u in self.uydular:
+            u.sil()
+        self.uydular.clear()
         for o in self.parcalar + [self.yorunge] + [e for e, *_ in self.aylar]:
+            destroy(o)
+
+
+class Uydu3B:
+    """Etkileşimli 3B uydu: tıklanabilir, odaklanabilir, yörüngeli ve yüzeyi gezilebilir."""
+
+    def __init__(self, ana, v, sira=0):
+        self.ana_gezegen = ana
+        self.v = v
+        self.ozel = False
+        self.uydu_mu = True
+        self.d = ana.d
+        # Küçük uydular tıklanabilir kalsın, büyük uydular orantılı ve etkileyici görünsün
+        km = float(v["yaricap_km"])
+        self.r = max(0.058, min(ana.r * 0.34, 0.052 + 0.175 * math.sqrt(km / 2634.0)))
+        self.mesafe = float(v["uzaklik_r"]) * ana.r + (ana.r * 0.65 if ana.halka else 0.0)
+        self.periyot = max(0.15, float(v["periyot"]))
+        self.yon = -1.0 if v.get("ters") else 1.0
+        eg_raw = float(v.get("egim", 0.0))
+        eg_eff = eg_raw if eg_raw <= 90.0 else (180.0 - eg_raw)
+        self.egim_rad = math.radians(min(30.0, max(0.0, eg_eff)))
+        self.faz = sira * 1.47 + (sum(map(ord, v["ad"])) % 17) * 0.37
+        self.dugum_faz = (sum(map(ord, v["ad"])) % 13) * 0.48
+
+        uv_ = dict(v)
+        uv_["boyut"] = 384   # 29 uydu toplam ~1.5 sn'de yüksek kaliteli mipmap+normal ile üretilir
+        k = float(v.get("atm_k", 0.0))
+        self.govde = kure(uv_, self.r, v.get("atm_renk", v["renk"]), k, dok=dokular.doku_uret(uv_, ayri_bulut=False))
+        self.govde.collider = "sphere"
+        self.parcalar = [self.govde]
+        self.bulut = None
+        self.halka = None
+
+        self.atm = None
+        if k > 0.05:
+            self.atm = self._atmosfer_kur(k, v.get("atm_renk", v["renk"]))
+            self.parcalar.append(self.atm)
+
+        self.aci = 0.0
+        self.donme_hizi = 22.0 / max(0.4, min(30.0, self.periyot))
+        self.q_ok = Quat is not None
+        if self.q_ok:
+            self.egim_q = Quat()
+            self.egim_q.setFromAxisAngle(min(22.0, eg_eff), PVec3(0, 1, 0))
+
+        # Ana gezegen merkezli 3B eğik uydu yörüngesi (varsayılan gizli; ana gezegen/uydu seçilince görünür)
+        pts = []
+        cd, sd = math.cos(self.dugum_faz), math.sin(self.dugum_faz)
+        ce, se = math.cos(self.egim_rad), math.sin(self.egim_rad)
+        for i in range(73):
+            a = i / 72 * 2.0 * math.pi
+            x0, z0 = math.cos(a) * self.mesafe, math.sin(a) * self.mesafe
+            y1 = z0 * se
+            z1 = z0 * ce
+            pts.append(Vec3(x0 * cd - z1 * sd, y1, x0 * sd + z1 * cd))
+        self.yorunge = Entity(model=Mesh(vertices=pts, mode="line", thickness=1.0),
+                              color=hx(v["renk"], 0.30), enabled=False)
+        self.canli = [{"v": v[k_], "h": [v[k_]] * 40} for _, k_, _, _, _ in CANLI]
+
+    def _atmosfer_kur(self, k, renk):
+        if GOLGELEME and GELISMIS and ATMOSFER_PARLAMA:
+            try:
+                from panda3d.core import ColorBlendAttrib, CullFaceAttrib
+                s = 1.08 + k * 0.12
+                e = Entity(model="sphere", scale=self.r * 2 * s, shader=golge("atm"))
+                girdi(e, "atm_renk", dogrusal(renk))
+                girdi(e, "atm_k", float(k))
+                girdi(e, "atm_s", float(s))
+                e.setAttrib(ColorBlendAttrib.make(ColorBlendAttrib.MAdd, ColorBlendAttrib.OOne,
+                                                  ColorBlendAttrib.OOne))
+                e.setAttrib(CullFaceAttrib.make(CullFaceAttrib.MCullCounterClockwise))
+                e.setDepthWrite(False)
+                e.setBin("fixed", 10)
+                return e
+            except Exception:
+                pass
+        return Entity(model="sphere", scale=self.r * 2 * (1.05 + k * 0.08), color=hx(renk, 0.04 + k * 0.10))
+
+    def guncelle(self, T, dt, donsun, ana_pos):
+        b = self.yon * (T / self.periyot) * 2.0 * math.pi + self.faz
+        x0, z0 = math.cos(b) * self.mesafe, math.sin(b) * self.mesafe
+        ce, se = math.cos(self.egim_rad), math.sin(self.egim_rad)
+        cd, sd = math.cos(self.dugum_faz), math.sin(self.dugum_faz)
+        y1 = z0 * se
+        z1 = z0 * ce
+        ofset = Vec3(x0 * cd - z1 * sd, y1, x0 * sd + z1 * cd)
+        p = ana_pos + ofset
+        for o in self.parcalar:
+            o.position = p
+        self.yorunge.position = ana_pos
+        if donsun:
+            self.aci = (self.aci + dt * self.donme_hizi) % 360
+        if self.q_ok:
+            try:
+                q = Quat()
+                q.setFromAxisAngle(self.aci, PVec3(0, 0, 1))
+                self.govde.setQuat(q * self.egim_q)
+                return
+            except Exception:
+                self.q_ok = False
+        self.govde.rotation_y = self.aci
+
+    def canli_guncelle(self):
+        for L, (_, k, _, mn, _) in zip(self.canli, CANLI):
+            taban = self.v[k]
+            sapma = max(abs(taban) * 0.04, mn)
+            L["v"] += (taban + random.uniform(-1, 1) * sapma - L["v"]) * 0.4
+            L["h"].append(L["v"])
+            L["h"].pop(0)
+
+    def sil(self):
+        for o in self.parcalar + [self.yorunge]:
             destroy(o)

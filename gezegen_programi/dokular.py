@@ -276,7 +276,12 @@ def doku_uret(v, ayri_bulut=True):
     boyut(v.get("boyut", BOYUT.get(ad, 1536)))
     R = random.Random(sum(map(ord, ad)) * 7919)
     ana = hex_rgb(v["renk"])
-    pal = tuple(hex_rgb(c) for c in PALET[ad]) if ad in PALET else (ton(ana, .55), ana, ton(ana, 1.35))
+    if v.get("palet"):
+        pal = tuple(hex_rgb(c) for c in v["palet"])
+    elif ad in PALET:
+        pal = tuple(hex_rgb(c) for c in PALET[ad])
+    else:
+        pal = (ton(ana, .55), ana, ton(ana, 1.35))
     s = SimpleNamespace(renk=None, normal=None, ozel=None, bulut=None, bump=0.0)
     if tip == "dunya":
         s.renk, s.normal, s.ozel, s.bulut = dunya(R, ayri_bulut)
