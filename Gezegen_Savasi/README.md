@@ -1,39 +1,30 @@
-# Gezegen Savaşı — 3B uzay strateji oyunu
+# Samanyolu 3B — Gezegen Savaşı: Galaktik Kargo Eskortu (30 Bölüm)
 
-Bu oyun, mevcut **Samanyolu 3B Gezegen Laboratuvarı** projesindeki teknolojiyle uyumlu olacak şekilde **Python + Ursina Engine** kullanılarak hazırlanmıştır.
+Kritik galaktik koloni kargosunu **Bölüm 1 (Dünya)** üssünden alıp her bölümde zorlaşan düşman filolarını ve Amiral Gemilerini (Boss) yararak **Bölüm 30 (Kepler-442 Başkent)** gezegenine ulaştırdığınız tam 3B uzay savaş oyunu.
 
-## Kurulum
+## Öne Çıkan Özellikler
+- **Kesintisiz 30 Bölümlük Gezegen Zinciri:** Her bölümde indiğiniz gezegen, bir sonraki bölümün kalkış gezegenidir (6 sektör, 31 farklı gezegen/uydu durağı).
+- **Gerçekçi Gezegenden Çıkış & Atmosfere Giriş (Re-entry):**
+  - **Kalkış:** 3B fırlatma üssünden havalanma, iniş takımlarının katlanması, bulut katmanlarını yarma ve atmosferin pürüzsüzce derin uzaya dönüşmesi.
+  - **İniş:** Hedef gezegen atmosferine yüksek hızda ateşli plazma girişi (*re-entry ısı kalkanı*), bulutların altına süzülüş, iniş takımlarının açılması ve aydınlatmalı piste yumuşak konma.
+- **5 Farklı 3B Düşman Sınıfı & Boss Savaşları:** İzci Avcı (*Scout*), Ok-Kanatlı Önleyici (*Interceptor*), Torpido Bombardıman Gemisi (*Bomber*), Kalkanlı Kruvazör (*Cruiser*) ve her 5 bölümde bir devasa **Amiral Dreadnought Boss** savaşları.
+- **Hangar & Gemi Geliştirme:** Kazanılan krediyle **Gövde & Kargo Zırhı**, **Plazma Lazer**, **Enerji Kalkanı** ve **Motor & Füze** yükseltmeleri; otomatik kayıt (`savas_kayit.json`) ve 1–30 bölüm seçimi.
 
-1. Bilgisayarında Python 3.10 veya üzeri kurulu olsun.
-2. Bu klasörü aç.
-3. `kurulum.bat` dosyasına çift tıkla veya terminalde:
-   ```bash
-   python -m pip install -r requirements.txt
-   ```
-4. `oyunu_baslat.bat` dosyasına çift tıkla veya:
-   ```bash
-   python gezegen_savasi.py
-   ```
+## Çalıştırma
+`oyunu_baslat.bat` dosyasına çift tıklayın veya terminalde:
+```bash
+python gezegen_savasi.py
+```
 
-## Oynanış
-
-- **Mavi takım sensin**, kırmızı takım bilgisayar rakibidir.
-- Önce mavi bir gezegene tıkla (filonun kalkış noktası).
-- Sonra hedef gezegene tıkla.
-- `FİLO GÖNDER` düğmesine veya klavyedeki **F** tuşuna bas.
-- `+` ve `−` ile gönderilecek filo büyüklüğünü ayarla.
-- Gezegenler zamanla güç üretir.
-- Düşman gezegeninin gücü saldırıyla azaldıkça rengi koyulaşır. Gücü sıfırlanırsa gezegen ele geçirilir ve takım rengini alır.
-- Bilgisayar rakibi yaklaşık her 8 saniyede bir saldırı yapar.
-- Amaç kırmızı takımın bütün gezegenlerini ele geçirmek.
-
-## Proje dosyaları
-
-- `gezegen_savasi.py` — oyunun tamamı
-- `requirements.txt` — gerekli Python paketi
-- `oyunu_baslat.bat` — oyunu çalıştırır
-- `kurulum.bat` — Ursina'yı kurar
-
-## Not
-
-Bu sürüm oynanabilir bir ilk prototiptir. Gezegen ve gemiler basit 3B modellerden oluşur; gerçek astronomik ölçek veya fizik simülasyonu hedeflenmez.
+## Kontroller
+- **Fare / Ok Tuşları:** Gemiyi yönlendir (yakındaki düşmanlara **Otomatik Hedef Kilidi** devreye girer!)
+- **Q:** Görüş alanındaki düşmanlar arasında kilit hedefini değiştir
+- **W / S:** Hızlan / Yavaşla | **A / D:** Yanal manevra
+- **Sol Shift:** Turbo İtici (*Afterburner*)
+- **Space (Boşluk):** 360° Fıçı Tonosu (*Kaçınma Manevrası*)
+- **Sol Tık / Ctrl / J (Basılı):** Otomatik Kilitli Gimbal Plazma Lazer Topu
+- **Sağ Tık veya F:** Kilitli Hedefe Güdümlü Füze
+- **E veya R:** Kargo Kalkan Darbesi (*EMP & Kalkan Yüklemesi*)
+- **V:** 3. Şahıs Takip Kamerası / 1. Şahıs Kokpit Görünümü
+- **Tab:** Kalkış / İniş sinematik geçişini hızlandır
+- **F11:** Tam Ekran / Pencere Modu | **ESC:** Duraklat / Menü
