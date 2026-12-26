@@ -7,6 +7,24 @@ Tüm modeller harici 3B dosya indirmeden GPU dostu prosedürel Mesh ve GLSL 1.40
   - 5 farklı 3B Düşman Sınıfı (Scout, Interceptor, Bomber, Shield Cruiser, Dreadnought Boss)
   - 3B Uzay Üssü (Fırlatma / İniş Pisti, Kuleler, Yaklaşma Işıkları), Bulut Katmanları ve Asteroitler
 """
+# =============================================================================
+# PROJE      : Samanyolu 3B — Gezegen Savaşı: Galaktik Kargo Seferi
+# MODÜL      : grafik_3b.py — Prosedürel 3B Uzay Gemisi, Üs, Gezegen ve GLSL Motoru
+# GELİŞTİRİCİ: Sıla Nur Çetinol (Gezegen Savaşı Modülü Sorumlusu)
+# KATMAN     : Frontend (3B Prosedürel Geometri ve GPU GLSL 1.40 Gölgelendirme)
+#
+# BU DOSYA NASIL ÇALIŞIR?:
+#   1) 6 Özel GLSL Gölgelendirici:
+#      - FS_GEMI : Metalik zırh yansıması, kenar ışığı (rim light), hasar anında beyaz
+#        parlama (hit_flash) ve alfa kanalı < 0.85 olan parçaları (kokpit, motor içi,
+#        enerji hatları) kendinden ışımalı (emissive) çizen ACES ton eşlemeli shader.
+#      - FS_GOK  : uzay_k (0.0 -> 1.0) parametresiyle gezegenin Rayleigh atmosferi ve
+#        bulutlarından Samanyolu yıldız/bulutsu uzayına kesintisiz geçiş yapan kubbe.
+#      - FS_KALKAN: Fresnel kenar yoğunlaşmasıyla enerji kalkanını ve atmosfere ateşli
+#        girişteki (re-entry) plazma şok dalgasını (bow shock) çizer.
+#   2) MeshYapici: İki çokgen kesit arasında zırh dilimi ören kesit_gecis() algoritmasıyla
+#      dış 3B model dosyası kullanmadan tüm gemileri, kanatları ve uzay üssünü inşa eder.
+# =============================================================================
 import math
 import random
 
@@ -651,7 +669,13 @@ def _veri_mesh(veri):
 
 
 # =====================================================================
-#  4) OYUNCU SAVAŞ & KARGO KRUVAZÖRÜ (AÇILIR İNİŞ TAKIMLI + RE-ENTRY PLAZMALI)
+#  4) OYUNCU SAVAŞ & KARGO KRUVAZÖRÜ — GELİŞTİRİCİ: SILA NUR ÇETİNOL
+#  NASIL ÇALIŞIR?:
+#    - Çok kademeli sekizgen kesitlerden ana zırhlı gövdeyi, kanat uçlarındaki çift
+#      plazma lazer toplarını, kanat altı güdümlü füze podlarını ve 3'lü iyon motorunu kurar.
+#    - Gövde altına altın zırhlı Galaktik Kargo Konteynerini (kargo_ent), kalkıştan sonra
+#      katlanıp inişte açılan 3'lü iniş takımını (inis_kok), enerji kalkanı kubbesini ve
+#      atmosfere girişte parlayan parabolik Re-entry Plazma Şok Kalkanını (reentry_ent) bağlar.
 # =====================================================================
 def oyuncu_gemisi_kur(ebeveyn, sun_dir):
     """Oyuncunun 30 bölüm boyunca kargoyu taşıyıp koruduğu ağır silahlı 3B eskort kruvazörü."""
@@ -781,7 +805,11 @@ def oyuncu_gemisi_kur(ebeveyn, sun_dir):
 
 
 # =====================================================================
-#  5) 5 FARKLI 3B DÜŞMAN SAVAŞ GEMİSİ SINIFI (ÖNBELLEKLİ MESH ŞABLONLARI)
+#  5) 5 FARKLI 3B DÜŞMAN SAVAŞ GEMİSİ SINIFI — GELİŞTİRİCİ: SILA NUR ÇETİNOL
+#  NASIL ÇALIŞIR?:
+#    - Performans için her düşman sınıfının (scout, interceptor, bomber, cruiser, boss)
+#      köşe/normal/renk verisini bir kez hesaplayıp _DUSMAN_VERI_CACHE sözlüğünde önbelleğe
+#      alır; sahnede yeni düşman doğarken her Entity'ye ayrı Mesh örneği bağlar.
 # =====================================================================
 _DUSMAN_VERI_CACHE = {}
 
@@ -931,6 +959,16 @@ def asteroit_kur(ebeveyn, olcek, sun_dir, varyant=0):
     return e
 
 
+# -----------------------------------------------------------------------------
+# [GELİŞTİRİCİ: Sıla Nur Çetinol | KATMAN: Frontend (3B Uzay Limanı ve Gezegen Yüzeyi)]
+# KOD BLOĞU : uzay_ussu_ve_yuzey_kur(ebeveyn, g_veri, sun_dir)
+# NASIL ÇALIŞIR?:
+#   - Merkezde 65m yarıçaplı düz uzay limanı ovası, çevresinde ise gezegenin kendi zemin
+#     renginde yükselen sıradağlar içeren 1100x1100m 3B arazi ağı oluşturur.
+#   - Merkezine ışıklı sekizgen fırlatma/iniş pistini, yaklaşma kılavuz lambalarını,
+#     4 köşe kargo vinç kulesini, komuta hangarı binasını ve geminin içinden geçeceği
+#     18 adet yüksek irtifa 3B bulut katmanını yerleştirir.
+# -----------------------------------------------------------------------------
 def uzay_ussu_ve_yuzey_kur(ebeveyn, g_veri, sun_dir):
     """Kalkış ve iniş sekansları için 3B gezegen yüzeyi, ufuk sıradağları, fırlatma/iniş pisti ve bulut katmanı."""
     kok = Entity(parent=ebeveyn)

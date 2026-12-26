@@ -3,6 +3,22 @@
 Çalışma anında hafif WAV efektlerini (lazer, füze, patlama, kalkan, kalkış/iniş iticisi, zafer)
 bellekte sentezleyip geçici ses önbelleğinden Panda3D aracılığıyla düşük gecikmeyle çalar.
 """
+# =============================================================================
+# PROJE      : Samanyolu 3B — Gezegen Savaşı: Galaktik Kargo Seferi
+# MODÜL      : ses_efekt.py — Matematiksel Savaş ve İtici Ses Sentezleyicisi
+# GELİŞTİRİCİ: Sıla Nur Çetinol (Gezegen Savaşı Modülü Sorumlusu)
+# KATMAN     : Backend (Sayısal Ses Sentezi ve Önbellek Yöneticisi)
+#
+# BU DOSYA NASIL ÇALIŞIR?:
+#   - Harici hiçbir ses dosyasına bağımlı kalmadan ilk açılışta 6 farklı WAV sesini
+#     22.050 Hz 16-bit PCM dalga matematiğiyle üretip _ses_onbellek klasörüne yazar:
+#       1) lazer  : 980 Hz -> 280 Hz frekans süpürmeli (frequency sweep) plazma darbesi
+#       2) fuze   : Yükselen türbin frekansı + alçak geçiren filtreli roket yakıt gürültüsü
+#       3) patlama: Düşük frekanslı bas şoku + filtrelenmiş yıkım gürültüsü
+#       4) kalkan : Çift harmonikli elektromanyetik rezonans çınlaması
+#       5) itici  : Sinüs zarflı atmosfer kalkış/re-entry motor gürlemesi
+#       6) zafer  : Do-Mi-Sol-Do (C5) majör arpej akoru
+# =============================================================================
 import math
 import os
 import random

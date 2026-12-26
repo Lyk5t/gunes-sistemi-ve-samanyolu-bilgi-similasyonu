@@ -6,6 +6,29 @@
   - Hedef gezegene ateşli atmosfer girişi (plazma re-entry), bulut altı yaklaşım ve piste yumuşak iniş
   - Hangar gemi/kargo yükseltmeleri, taktik radar, hedef önleme nişangâhı ve otomatik bölüm kaydı
 """
+# =============================================================================
+# PROJE      : Samanyolu 3B — Gezegen Savaşı: Galaktik Kargo Seferi
+# MODÜL      : gezegen_savasi.py — Ana 3B Oyun Döngüsü, FSM, Uçuş ve Otomatik Kilit Motoru
+# GELİŞTİRİCİ: Sıla Nur Çetinol (Gezegen Savaşı Modülü Sorumlusu)
+# KATMAN     : Controller (Oyun Fiziği, 5 Aşamalı Durum Makinesi, Yapay Zekâ ve Atış Kontrol)
+#              & Frontend (Kokpit HUD, Taktik Radar, Bölüm Seçici ve Hangar Arayüzü)
+#
+# BU DOSYA NASIL ÇALIŞIR?:
+#   1) 5 Aşamalı Sonlu Durum Makinesi (Finite State Machine - FSM):
+#      Oyunu ASAMA_MENU -> ASAMA_KALKIS -> ASAMA_SAVAS -> ASAMA_INIS -> ASAMA_SONUC
+#      durumları arasında yükleme ekranı olmadan tek kesintisiz 3B sahnede yönetir.
+#   2) Gerçekçi Gezegen Kalkışı ve İnişi:
+#      - Kalkışta (_kalkis_guncelle): Pistten havalanır, iniş takımlarını katlar, bulutları
+#        yararak gökyüzü shader'ındaki uzay_k değerini 0'dan 1'e çıkarıp yörüngeye oturur.
+#      - İnişte (_inis_guncelle): Yörüngeden hedef gezegene dalarken parabolik Re-entry
+#        plazma ısı kalkanını yakar, bulut altına inince iniş takımlarını açar ve fren
+#        manevrasıyla (flare) hedef gezegenin pistine teker koyar.
+#   3) Histerezisli Otomatik Hedef Kilitleme ve Gimbal Balistik Önleme:
+#      - Düşman hızlarını düşürmeden 30. bölümde dahi akıcı savaşabilmek için yakına gelen
+#        (<175m) veya nişangâh konisine giren düşmanlara otomatik kilitlenir ([OTO-KİLİT]).
+#      - Ateş edildiğinde düşmanın hız vektöründen gelecekteki konumunu hesaplar (Velocity
+#        Lead Prediction) ve plazma mermilerini havada hedefe yönlendirir.
+# =============================================================================
 import ctypes
 import math
 import os
@@ -524,6 +547,14 @@ class GezegenSavasiOyunu(Entity):
         self.secili_bolumu_baslat()
 
     # =====================================================================
+    #  AŞAMA 1: GEZEGENDEN GERÇEKÇİ KALKIŞ — GELİŞTİRİCİ: SILA NUR ÇETİNOL
+    #  NASIL ÇALIŞIR?:
+    #    - 6,6 saniyelik 3 fazlı fiziksel sekans:
+    #      Faz 1 (0 - 1.5 sn): Pistte tam güç itici ateşleme, kamera sarsıntısı ve yükseliş.
+    #      Faz 2 (1.5 - 4.5 sn): İniş takımlarının gövde içine katlanması, 3B bulutların
+    #        içinden stratosfere tırmanış, atmosferin incelip uzay yıldızlarının belirmesi.
+    #      Faz 3 (4.5 - 6.6 sn): Yörünge düzlemine hizalanma ve savaş koridoruna geçiş.
+    # =====================================================================
     #  AŞAMA 1: GEZEGENDEN GERÇEKÇİ KALKIŞ & ATMOSFERDEN UZAYA ÇIKIŞ
     # =====================================================================
     def secili_bolumu_baslat(self):
@@ -932,6 +963,20 @@ class GezegenSavasiOyunu(Entity):
             hc.position = Vec3(gx + ox, gy + oy, gz + oz)
             hc.scale_z = 1.8 + hiz * 0.045
 
+    # -------------------------------------------------------------------------
+    # [GELİŞTİRİCİ: Sıla Nur Çetinol | KATMAN: Controller (Otomatik Hedef Kilitleme & Gimbal)]
+    # KOD BLOĞU : _hedef_kilidi_guncelle(), _oyuncu_lazer_atesle(), _mermileri_guncelle()
+    # NASIL ÇALIŞIR?:
+    #   1) _hedef_kilidi_guncelle(): Kameranın önündeki (dot > 3.0) düşmanların hem ekran
+    #      merkezine uzaklığını (mes_ekran < 0.42) hem de gemiye 3B yakınlığını (< 175m)
+    #      tarar. Ağırlıklı puanlama yapar ve mevcut hedefe -0.22 histerezis (yapışkan kilit)
+    #      bonusu vererek yüksek hızlı düşmanlar manevra yaparken kilidin titremesini önler.
+    #   2) _oyuncu_lazer_atesle(): Kilitli düşmanın anlık hız vektörünü (vel) ve merminin
+    #      uçuş süresini (t_ucus = mesafe / mermi_hiz) çarparak düşmanın gelecekte olacağı
+    #      noktaya (ileri_hedef) otomatik balistik önlemeli Gimbal lazer ateşler.
+    #   3) _mermileri_guncelle(): Kilitli plazma mermilerine havada açısal takip düzeltmesi
+    #      uygulayarak yüksek hızlı düşmanlara karşı %100 adil vuruş hassasiyeti sağlar.
+    # -------------------------------------------------------------------------
     def _hedef_kilidi_guncelle(self):
         """Yakına gelen veya nişangâh yakalama konisine giren hızlı düşmanlara otomatik kilitlenir."""
         nx, ny = self.nisangah.x, self.nisangah.y
@@ -1424,6 +1469,16 @@ class GezegenSavasiOyunu(Entity):
             ef["halka"].scale = sc * 1.45
             ef["halka"].color = Color(1.0, 0.92, 0.72, alfa)
 
+    # =====================================================================
+    #  AŞAMA 3: HEDEF GEZEGENE ATEŞLİ ATMOSFER GİRİŞİ & ÜSSE İNİŞ — SILA NUR ÇETİNOL
+    #  NASIL ÇALIŞIR?:
+    #    - 7,4 saniyelik 3 fazlı gerçekçi gezegen inişi:
+    #      Faz 1 (0 - 2.6 sn): Yörüngeden atmosfere dalış; sürtünme nedeniyle gemi burnunda
+    #        turuncu-beyaz Re-entry Plazma Şok Kalkanı parlar, uzaydan atmosfere geçilir.
+    #      Faz 2 (2.6 - 5.2 sn): Plazma sönümlenir, bulut katmanlarının altına inilir,
+    #        hedef gezegenin 3B uzay üssü belirir ve 3'lü iniş takımları otomatik açılır.
+    #      Faz 3 (5.2 - 7.4 sn): Burun yukarı frenleme (flare) manevrasıyla piste teker
+    #        konur, kargo sağlığına göre kredi ödülü hesaplanıp JSON kaydı güncellenir.
     # =====================================================================
     #  AŞAMA 3: HEDEF GEZEGENE ATEŞLİ ATMOSFER GİRİŞİ & ÜSSE KUSURSUZ İNİŞ
     # =====================================================================

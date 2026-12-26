@@ -3,6 +3,24 @@
 Her bölümün varış gezegeni bir sonraki bölümün kalkış gezegenidir; böylece Bölüm 1'den
 Bölüm 30'a kadar kesintisiz bir gezegenler arası kargo seferi oluşur.
 """
+# =============================================================================
+# PROJE      : Samanyolu 3B — Gezegen Savaşı: Galaktik Kargo Seferi
+# MODÜL      : bolumler.py — 30 Bölümlük Gezegen Zinciri, Dalga/Boss ve Kayıt Backend'i
+# GELİŞTİRİCİ: Sıla Nur Çetinol (Gezegen Savaşı Modülü Sorumlusu)
+# KATMAN     : Saf Backend (Veri Modeli, Zorluk Eğrisi ve Kalıcı JSON Kayıt Katmanı)
+#
+# BU DOSYA NASIL ÇALIŞIR?:
+#   1) Kesintisiz Rota (GEZEGEN_ZINCIRI): 31 duraktan oluşur; Bölüm b'de Durak[b-1]'den
+#      kalkılıp Durak[b]'ye inilir. Böylece Dünya'dan başlayan Kuantum Koloni Çekirdeği
+#      kargosu 30. bölümde Kepler-442 Başkentine kesintisiz zincirle ulaşır.
+#   2) Dinamik Zorluk & Boss Üretimi (bolum_verisi): Bölüm ilerledikçe zorluk katsayısını
+#      1.0'dan 3.9'a çıkarır, 4 düşman sınıfının (Scout, Interceptor, Bomber, Cruiser)
+#      dalga sayılarını hesaplar ve her 5 bölümde bir (5, 10, 15, 20, 25, 30) özel
+#      Amiral Gemisi (Boss) filosunu devreye sokar.
+#   3) Hangar Kayıt Sistemi (kayit_yukle / kayit_sakla): Açık bölümleri, kazanılan krediyi,
+#      skoru ve 4 gemi yükseltme seviyesini (Zırh, Silah, Kalkan, Motor) savas_kayit.json
+#      dosyasında kalıcı olarak saklar.
+# =============================================================================
 import json
 import os
 
