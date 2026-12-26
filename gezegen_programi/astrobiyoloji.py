@@ -1,6 +1,6 @@
 """Bilimsel Astrobiyoloji, İç Kompozisyon Fiziği ve 120 Türlük Evrim Kataloğu.
 
-Universe Sandbox 2 tarzı 26 gezegen mühendisliği parametresini destekler:
+26 gezegen mühendisliği parametresini destekler:
   - İç Kompozisyon: Demir çekirdek %, Silikat manto %, Su/Buz %, Hidrojen-Helyum zarfı %
   - Fizik & ESI: Yoğunluk, Kütle, Yüzey Yerçekimi, Kaçış Hızı ve Dünya Benzerlik İndeksi (ESI)
   - Atmosfer & İklim: Gaz bileşimi, Basınç, Sıcaklık, Sera katsayısı, Bulut %, Ozon %, Rüzgâr
@@ -9,6 +9,22 @@ Universe Sandbox 2 tarzı 26 gezegen mühendisliği parametresini destekler:
 
 12 Temel Vücut Planı (Bauplan) x 10 Ekolojik Niş = 120 Benzersiz Canlı Türü Arketipi üretir.
 """
+# =============================================================================
+# PROJE      : Samanyolu ve Güneş Sistemi 3B Bilgi Simülasyonu
+# MODÜL      : astrobiyoloji.py — Gezegen Mühendisliği Fiziği, ESI ve 120 Tür Evrim Motoru
+# GELİŞTİRİCİ: Elif Özen (Yeni Gezegen Oluşturma & Astrobiyoloji Laboratuvarı Sorumlusu)
+# KATMAN     : Saf Backend (Grafik motorundan %100 bağımsız Astrofizik ve Biyosfer Hesaplama)
+#
+# BU DOSYA NASIL ÇALIŞIR?:
+#   1) İç Yapı Fiziği: Demir çekirdek, Silikat manto, Yüksek basınçlı Buz ve H/He Gaz
+#      yüzdelerinden gezegenin ortalama yoğunluğunu (g/cm³), küresel hacimden kütlesini,
+#      Newton çekim yasasıyla yüzey yerçekimini (g = G*M/R²) ve kaçış hızını hesaplar.
+#   2) ESI (Earth Similarity Index): Yarıçap, yoğunluk, kaçış hızı ve yüzey sıcaklığını
+#      ağırlıklı geometrik ortalamayla Dünya'ya kıyaslayıp %0-%100 arası indeks üretir.
+#   3) 120 Türlük Evrim Matrisi: 12 Temel Vücut Planı (Bauplan) ile 10 Ekolojik Nişi
+#      çaprazlayarak 120 benzersiz canlı DNA şablonu oluşturur ve gezegenin yerçekimi,
+#      su oranı, yıldız ışığı ve yüzey kimyasına en uygun türleri deterministik seçer.
+# =============================================================================
 import math
 
 ATMOSFER_GAZLARI = {
@@ -131,8 +147,22 @@ for b_idx, (b_kod, b_etiket) in enumerate(BAUPLANLAR):
         })
 
 
+# -----------------------------------------------------------------------------
+# [GELİŞTİRİCİ: Elif Özen | KATMAN: Backend (Gezegen İç Yapı ve Kütleçekim Fiziği)]
+# KOD BLOĞU : kompozisyondan_yogunluk(...), fizik_hesapla(...), esi_hesapla(...)
+# NASIL ÇALIŞIR?:
+#   - kompozisyondan_yogunluk(): 4 iç katman yüzdesini normalize eder, maddelerin
+#     fiziksel öz ağırlıklarıyla (Fe: 7.95, Si: 3.95, Buz: 1.45, H/He: 0.85 g/cm³)
+#     çarpar; gaz zarfı %25'i aşarsa atmosfer şişmesi nedeniyle yoğunluğu düşürür.
+#   - fizik_hesapla(): V = (4/3)*pi*R³ hacminden kütleyi (kg ve Dünya kütlesi),
+#     g = G*M/R² formülüyle yüzey yerçekimini (m/s²) ve v_e = karekök(2*G*M/R) ile
+#     atmosfer tutma kapasitesini belirleyen kaçış hızını (km/s) hesaplar.
+#   - esi_hesapla(): Astrofizik literatüründeki 4 parametreli Dünya Benzerlik İndeksi
+#     denklemini (ağırlıklar: yarıçap 0.57, yoğunluk 1.07, kaçış hızı 0.70, K sıcaklık 5.58)
+#     çalıştırarak %0 ile %100 arasında bilimsel benzerlik puanı döndürür.
+# -----------------------------------------------------------------------------
 def kompozisyondan_yogunluk(demir, silikat, buz, gaz):
-    """Universe Sandbox iç yapı yüzdelerinden ortalama yoğunluk (g/cm³) hesaplar."""
+    """Gezegenin iç yapı yüzdelerinden ortalama yoğunluk (g/cm³) hesaplar."""
     d, s, b, g = max(0.0, float(demir)), max(0.0, float(silikat)), max(0.0, float(buz)), max(0.0, float(gaz))
     top = d + s + b + g
     if top < 1e-3:
@@ -163,7 +193,7 @@ def fizik_hesapla(cap_km, yogunluk_gcm3):
 
 
 def esi_hesapla(yaricap_km, yogunluk, kacis_kms, sicak_c):
-    """Universe Sandbox'taki gerçek Earth Similarity Index (ESI, %0-%100) formülü."""
+    """Bilimsel Earth Similarity Index (ESI — Dünya Benzerlik İndeksi, %0-%100) formülü."""
     r_e, d_e, v_e, t_e = 6371.0, 5.51, 11.19, 288.15
     r = max(100.0, float(yaricap_km))
     d = max(0.3, float(yogunluk))
@@ -196,6 +226,21 @@ def atmosfer_tipi_bul(v):
     return "Kükürt/Volkanik"
 
 
+# -----------------------------------------------------------------------------
+# [GELİŞTİRİCİ: Elif Özen | KATMAN: Backend (Gezegen Sınıflandırma ve Evrim Seçimi)]
+# KOD BLOĞU : gezegen_sinif_ve_renk(...), _ekosistem_turleri_sec(...), analiz_et(...)
+# NASIL ÇALIŞIR?:
+#   - gezegen_sinif_ve_renk(): Kullanıcı gelişmiş mühendislik ayarlarını açıp "Manuel"
+#     moda geçtiğinde; gaz zarfı, sıcaklık, su yüzdesi ve iç ısıya bakarak gezegenin
+#     gerçek sınıfını (Gaz devi, Buz devi, Lav, Okyanus, Buz, Dünya Benzeri, Çöl, Kayalık)
+#     ve pembe gibi yapay renkler barındırmayan bilimsel renk paletini otomatik belirler.
+#   - _ekosistem_turleri_sec(): Düşük yerçekiminde (<6.2 m/s²) iki ayaklı koşucu ve
+#     uçucu türleri; yüksek yerçekiminde (>13.5 m/s²) 6-8 bacaklı basık zırhlı türleri;
+#     okyanus dünyalarında yüzgeçli/dokunaçlı türleri 120 türlük katalogdan seçer.
+#   - analiz_et(): Tüm 26-28 parametreyi birleştirip yaşanabilirlik yüzdesini (%0-100),
+#     biyokimya tipini (Karbon-Su, Sıvı Metan, Kemosentetik, Hipertermofil) ve zeki
+#     uygarlık durumunu (%80+ skor, >=3.8 milyar yıl yaş, Oksijen-Azot, manyetik kalkan) üretir.
+# -----------------------------------------------------------------------------
 def gezegen_sinif_ve_renk(v):
     """Fiziksel ve kimyasal özelliklerden gerçekçi gezegen sınıfını, rengini, paletini ve doku tipini üretir."""
     tur = v.get("tur_ad", "Kayalık")

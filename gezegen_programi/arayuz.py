@@ -1,9 +1,27 @@
-"""Modern arayüz bileşenleri (Ursina) — Universe Sandbox 2 tarzı yüzen koyu cam teması.
+"""Modern arayüz bileşenleri (Ursina) — Bilimsel uzay laboratuvarı yüzen koyu cam teması.
 
 Özellikler:
   - Tüm Yazi ve Dugme bileşenleri genel yazı ölçeğini canlı olarak destekler.
   - Dugme hover/tıklama anında asla yazı ölçeğini zıplatmaz (highlight_scale=1, text_size kilitli).
 """
+# =============================================================================
+# PROJE      : Samanyolu ve Güneş Sistemi 3B Bilgi Simülasyonu
+# MODÜL      : arayuz.py — Modern Koyu Cam (Glassmorphism) 2B Arayüz Bileşenleri
+# GELİŞTİRİCİ: Oğuzhan Öcal
+# KATMAN     : Frontend (2B Kullanıcı Arayüzü / UI Bileşen Kütüphanesi)
+#
+# BU DOSYA NASIL ÇALIŞIR?:
+#   1) Zayıf Referans (weakref) Canlı Ölçekleme: Oluşturulan her Yazi ve Dugme nesnesi
+#      _YAZI_KAYITLARI listesine weakref.ref ile kaydedilir. Ayarlardan "Genel Yazı
+#      Boyutu" değiştirildiğinde genel_yazi_olcegi_uygula() tüm açık metinleri anında
+#      büyütüp küçültür; silinen nesneler bellekte sızıntı (memory leak) yapmaz.
+#   2) Yazı Zıplaması (Hover Jump) Çözümü: Ursina'nın standart Button sınıfı fare
+#      üzerine gelince düğmeyi büyüttüğü için yazılar aniden zıplıyordu. Dugme()
+#      sarmalayıcısında highlight_scale=1 ve pressed_scale=1 sabitlenerek geri bildirim
+#      yalnızca zarif parlaklık değişimiyle (highlight_color) sağlanmıştır.
+#   3) Kaydirici ve dongu_dugme: Formlarda ve ayarlarda sürüklenebilir adım hassasiyetli
+#      kaydırıcı (slider) ile çok seçenekli döngüsel seçim düğmelerini sağlar.
+# =============================================================================
 import weakref
 
 from ursina import Button, Entity, Text, Vec3, held_keys, mouse
@@ -18,7 +36,7 @@ GENEL_YAZI_CARPANI = 1.0
 # Canlı yazı ölçeği için hafif kayıtlar: (weakref(entity), temel_olcek, dugme_mi)
 _YAZI_KAYITLARI = []
 
-# Universe Sandbox 2 tarzı koyu cam / uzay renk paleti
+# Modern bilimsel simülasyon koyu cam / uzay renk paleti
 TEMA_PANEL = Color(0.032, 0.044, 0.082, 0.90)
 TEMA_KART = Color(0.062, 0.084, 0.145, 0.92)
 TEMA_KAPSUL = Color(0.028, 0.040, 0.076, 0.88)
@@ -108,7 +126,7 @@ def Dugme(*args, **kw):
 
 
 def yuzen_kart(ebeveyn, w, h, vurgu=None, z=1.0, collider=None):
-    """Universe Sandbox 2 tarzı yüzen koyu cam kart (ince kenarlık + isteğe bağlı üst vurgu)."""
+    """Modern yüzen koyu cam kart (ince kenarlık + isteğe bağlı üst vurgu)."""
     kw = {"collider": collider} if collider else {}
     bg = Entity(parent=ebeveyn, model="quad", color=TEMA_KAPSUL, scale=(w, h), position=(0, 0, z), **kw)
     cz = z - 0.05
@@ -122,7 +140,7 @@ def yuzen_kart(ebeveyn, w, h, vurgu=None, z=1.0, collider=None):
 
 
 def panel_cerceve(ebeveyn, w, h, baslik=None, vurgu=TEMA_VURGU, kapat=None, z=1.0):
-    """Universe Sandbox 2 tarzı modal/yan pencere çerçevesi."""
+    """Modern koyu cam modal/yan pencere çerçevesi."""
     bg = Entity(parent=ebeveyn, model="quad", color=TEMA_PANEL, scale=(w, h), position=(0, 0, z), collider="box")
     cizgi_z = z - 0.08
     Entity(parent=ebeveyn, model="quad", color=vurgu, scale=(w, 0.004), position=(0, h / 2 - 0.002, cizgi_z))

@@ -1,5 +1,20 @@
 """Sahne katmanı: gezegenlerin 3B nesnelerini kurar ve hareket ettirir.
 Yüzey haritaları dokular.py içinde üretilir."""
+# =============================================================================
+# PROJE      : Samanyolu ve Güneş Sistemi 3B Bilgi Simülasyonu
+# MODÜL      : sahne.py — 3B Uzay Sahnesi ve GLSL 1.40 Gölgelendirici Motoru
+# GELİŞTİRİCİ: Hüseyin Solak (Proje Lideri)
+# KATMAN     : Frontend (3B Görsel Sunum ve GPU Gölgelendirme Katmanı)
+#
+# BU DOSYA NASIL ÇALIŞIR?:
+#   1) Güneş, 8 ana gezegen, 29 doğal uydu, gezegen halkaları, bulut katmanları
+#      ve Samanyolu uzay arka planını 3B küresel geometriler olarak sahneye kurar.
+#   2) Işıklandırma yükünü işlemciden (CPU) alıp ekran kartına (GPU) aktarmak için
+#      özel yazılmış 6 farklı GLSL 1.40 Vertex/Fragment Shader (gölgelendirici) çalıştırır.
+#   3) Eksen eğikliği ve kendi etrafında dönüşte "Gimbal Lock" (eksen kilitlenmesi)
+#      yaşanmaması için Panda3D Quat (Kuaterniyon: 4 bileşenli 3B dönüş matematiği) kullanır.
+#   4) Eliptik yörünge hareketini dışmerkezlik (eksantriklik) ve odak kaymasıyla hesaplar.
+# =============================================================================
 import math
 import random
 import time
@@ -56,7 +71,15 @@ def ozellik(v, anahtar, varsayilan):
 
 
 # =====================================================================
-#  GÖLGELENDİRİCİLER (GLSL 1.40)
+#  GÖLGELENDİRİCİLER (GLSL 1.40) — GELİŞTİRİCİ: HÜSEYİN SOLAK (Frontend / GPU)
+#  ÇALIŞMA MANTIĞI:
+#    - VS_GEZEGEN (Köşe Gölgelendiricisi): Küre üzerindeki her nokta için Dünya
+#      koordinatını (wp) ve kabartma haritası için TBN (Teğet-İkiteğet-Normal)
+#      vektör çerçevesini (wt, wb, wn) ekran kartında hesaplar.
+#    - FS_GEZEGEN (Piksel Gölgelendiricisi): Normal haritasıyla dağ/krater gölgesi
+#      verir, Blinn-Phong denklemiyle okyanuslarda Güneş parlaması üretir, gece
+#      yarımküresinde (ndl0 < 0) şehir ışıklarını yakar, kenarlarda Fresnel atmosfer
+#      halesi oluşturur ve üstel HDR ton eşleme + 2.2 gama düzeltmesi uygular.
 # =====================================================================
 GIRIS = """#version 140
 uniform mat4 p3d_ModelViewProjectionMatrix;
@@ -313,6 +336,16 @@ def dogrusal(h):
     return Vec3((r / 255) ** 2.2, (g / 255) ** 2.2, (b / 255) ** 2.2)
 
 
+# ---------------------------------------------------------------------
+# [GELİŞTİRİCİ: Hüseyin Solak | KATMAN: Frontend (GPU Doku Yönetimi)]
+# KOD BLOĞU : tex(img) ve kure(...)
+# NASIL ÇALIŞIR?:
+#   - PIL ile üretilen görüntüleri RGBA formatına çevirip ekran kartı dokusu yapar.
+#   - Mipmap (uzaklığa göre kademeli alt çözünürlük) ve 8x Anisotropic Filtering
+#     (eğik bakış açılarında bulanıklığı önleyen süzme) açarak doku titremesini önler.
+#   - kure() fonksiyonu ise gezegen/uydu küresine renk, normal_map (kabartma) ve
+#     ozel_map (R: okyanus yansıması, G: gece şehir ışığı) kanallarını bağlar.
+# ---------------------------------------------------------------------
 def tex(img):
     """Mipmap + anizotropik süzme: uzaktan titreme olmaz, eğik bakışta keskin kalır."""
     # Ursina RGB PIL görüntülerini RGBA dokuya aktarırken alpha=0 bırakabildiği için RGBA'ya çevrilir.
@@ -375,7 +408,13 @@ def halka_mesh(ic, dis, n=120):
 
 
 # =====================================================================
-#  SAHNE: Güneş ve Samanyolu arka planı
+#  SAHNE: Güneş ve Samanyolu arka planı — GELİŞTİRİCİ: HÜSEYİN SOLAK
+#  ÇALIŞMA MANTIĞI:
+#    - Gunes sınıfı: Her karede (update) ekran kartındaki FS_GUNES gölgelendiricisine
+#      geçen zamanı gönderir; 4 oktavlı 3B FBM gürültüsüyle kaynayan plazma
+#      granülasyonunu, Güneş lekelerini ve kenar kararmasını (limb darkening) çizer.
+#    - sahne_kur(): Merkezde Güneş'i, kameraya dönük (billboard) korona parıltı
+#      halkalarını ve 1500 birim ölçekli Samanyolu gökyüzü küresini başlatır.
 # =====================================================================
 class Gunes(Entity):
     """Güneş küresi: GPU'da hareketli granülasyon, lekeler ve kenar kararması."""
@@ -407,7 +446,18 @@ def sahne_kur():
 
 
 # =====================================================================
-#  TEK GEZEGEN
+#  TEK GEZEGEN SINIFI (Gezegen3B) — GELİŞTİRİCİ: HÜSEYİN SOLAK
+#  KATMAN: Frontend (3B Sahne Nesnesi) + Yörünge Fiziği Güncelleyicisi
+#  NASIL ÇALIŞIR?:
+#    1) Gerçek gezegen yarıçapını (km) ve Güneş uzaklığını (AU) karekök ölçeklemeyle
+#       aynı ekranda hem iç hem dış gezegenlerin seçilebileceği orana dönüştürür.
+#    2) Eksen eğikliği (egim_q kuaterniyonu), dönüş yönü (Venüs/Uranüs ters dönüşü
+#       veya Gelgit Kilidi) ve eliptik yörünge basıklığını (d_kisa, d_odak) kurar.
+#    3) atmosfer_kur(): Ön yüzleri kırpılmış (CullCounterClockwise) ve toplamalı
+#       karışımlı (Additive Blending) dış küreyle gerçekçi atmosfer ışıması çizer.
+#    4) guncelle(T, dt): Geçen simülasyon gününe (T) göre gezegeni eliptik yörüngedeki
+#       konumuna taşır, kuaterniyon çarpımıyla (q * egim_q) eğik eksende döndürür
+#       ve kendisine bağlı tüm Uydu3B nesnelerini günceller.
 # =====================================================================
 class Gezegen3B:
     def __init__(self, v, ozel=False, sira=0):
@@ -544,6 +594,15 @@ class Gezegen3B:
             destroy(o)
 
 
+# =====================================================================
+#  ETKİLEŞİMLİ 3B DOĞAL UYDU SINIFI (Uydu3B) — GELİŞTİRİCİ: HÜSEYİN SOLAK
+#  NASIL ÇALIŞIR?:
+#    - uydular.py kataloğundan gelen 29 doğal uyduyu (ve özel gezegen uydularını)
+#      ana gezegenin etrafında 3B eğik düzlemde (egim_rad ve dugum_faz rotasyonuyla)
+#      döndürür; Phoebe ve Triton gibi ters (retrograd) yörüngeleri destekler.
+#    - Küre çarpıştırıcısı (collider="sphere") sayesinde doğrudan tıklanabilir,
+#      odaklanabilir ve sağ tıklanarak yüzeyine inilebilir.
+# =====================================================================
 class Uydu3B:
     """Etkileşimli 3B uydu: tıklanabilir, odaklanabilir, yörüngeli ve yüzeyi gezilebilir."""
 

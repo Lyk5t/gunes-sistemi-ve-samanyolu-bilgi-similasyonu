@@ -4,9 +4,35 @@ Samanyolu 3B Gezegen Laboratuvarı (masaüstü programı, Python + Ursina)
 Kurulum:    pip install ursina        (Windows'ta calistir.bat bunu kendisi yapar)
 Çalıştırma: python main.py
 
-Kamera (Universe Sandbox tarzı): sol sürükle = döndür, sağ/orta sürükle = kaydır, tekerlek = yakınlaş,
+Kamera (Serbest 3B Trackball): sol sürükle = döndür, sağ/orta sürükle = kaydır, tekerlek = yakınlaş,
 gezegene tıkla = seç, çift tıkla = odaklan, sağ tık = menü, R = görünümü sıfırla, WASD/QE/oklar = klavye.
 """
+# =============================================================================
+# PROJE      : Samanyolu ve Güneş Sistemi 3B Bilgi Simülasyonu
+# MODÜL      : main.py — Ana Uygulama Denetleyicisi (MVC Controller & Ortak Entegrasyon)
+# GELİŞTİRİCİ EKİP VE BU DOSYADAKİ KOD SORUMLULUKLARI:
+#   1) Hüseyin Solak (Proje Lideri):
+#      - Sahne başlatma, gezegen/uydu seçim ve odak yönetimi (Uygulama.__init__, ekle, sec)
+#      - Sağ bilgi paneli, canlı atmosfer grafikleri ve üst bar aşağı açılan Uydular (29)
+#        sekmesi (panel_kur, butonlari_yenile, uydu_menusu_yenile, panel_yenile, canli)
+#      - Kutupsuz 3B Trackball yörünge kamerası (_don Rodrigues, don_kamera, kamera)
+#   2) Burçin Karakuş:
+#      - Küresel tıklama ile tutarlı gezegen yüzeyine iniş geçişi (sag_tik_menusu,
+#        yuzey_modunu_baslat, yuzey_modunu_aktiflestir, yuzey_modundan_cik)
+#      - 1./3. şahıs düz ufuklu (roll=0) yüzey kamerası (kamera_modu_degistir, yuzey_kamera)
+#      - Uçan keşif platformu kontrol konsolu (platform_ucus_degistir, platform_yuzeye_in),
+#        Türk Bayrağı dikme (turk_bayragi_doku, bayrak_dik) ve jeolojik numune toplama
+#   3) Elif Özen:
+#      - Sıfırdan Yeni Gezegen Laboratuvarı çalışma alanı (laboratuvar_gecis, laboratuvar_temizle)
+#      - 4 sekmeli, 28 mühendislik parametreli Gezegen & Astrobiyoloji Laboratuvarı formu,
+#        Gelişmiş Parametreler -> Manuel mod geçişi, canlı ESI/120 tür önizlemesi ve 45
+#        göktaşı çarpışmalı gezegen oluşum simülasyonu (form_kur, form_onizle, olustur)
+#   4) Oğuzhan Öcal:
+#      - Windows yüksek DPI ekran taşması çözümü ve dinamik çözünürlük/en-boy ölçekleme
+#        (windows_dpi_ayarla, ekran_cozunurlugu, ekran_modu_uygula, arayuz_yerlestir)
+#      - Ayarlar & Konfor paneli, JSON kalıcı ayar kaydı (ayarlar_kur, ayarlar_uygula)
+#      - Dünya göktaşı/kuyruklu yıldız tehdit algılama, siren ve otomatik savunma füzesi
+# =============================================================================
 import ctypes
 import json
 import math
@@ -39,6 +65,16 @@ from yz_arayuz import YapayZekaPaneli
 AYARLAR_DOSYA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ayarlar.json")
 
 
+# -----------------------------------------------------------------------------
+# [GELİŞTİRİCİ: Oğuzhan Öcal | KATMAN: Sistem & Frontend (Windows DPI ve Çözünürlük)]
+# KOD BLOĞU : windows_dpi_ayarla(), ekran_cozunurlugu(), ayarlari_yukle(), ekran_modu_uygula()
+# NASIL ÇALIŞIR?:
+#   - Windows'ta %125 veya %150 ekran ölçeklemesi açıkken oyun penceresinin monitörden
+#     taşmasını önlemek için Win32 API SetProcessDpiAwareness(2) çağrısıyla fiziksel
+#     piksel moduna geçer ve GetSystemMetrics ile gerçek ekran çözünürlüğünü okur.
+#   - Kullanıcının yazı boyutu, kamera hassasiyeti ve tam ekran tercihlerini ayarlar.json
+#     dosyasından yükler/kaydeder; F11 ile kenarlıksız tam ekran ve pencere modu sunar.
+# -----------------------------------------------------------------------------
 def windows_dpi_ayarla():
     """Windows %125/%150 DPI ölçeklemesinde pencere taşmasını önler."""
     if sys.platform != "win32":
@@ -121,9 +157,16 @@ def lerp(a, b, t):
     return a + (b - a) * t
 
 
+# -----------------------------------------------------------------------------
+# [GELİŞTİRİCİ: Burçin Karakuş | KATMAN: Frontend (Prosedürel Türk Bayrağı Dokusu)]
+# KOD BLOĞU : turk_bayragi_doku()
+# NASIL ÇALIŞIR?:
+#   - Gezegen yüzeylerinde [F] tuşuyla dikilen Türk Bayrağını dış resim dosyası
+#     kullanmadan standart geometrik oranlarla (dış/iç daire farkıyla hilal ve 10
+#     köşeli beşgen yıldız poligonu) 512x340 RGBA doku olarak bellekte çizer.
+# -----------------------------------------------------------------------------
 def turk_bayragi_doku():
-    """Стандартты пропорцияларда қызыл фонда ақ ай мен жұлдызы бар Түркия туының текстурасын жасаңыз. 
-       Оғызхан ұстазым, егер басқа бір нәрсе керек болса, оны да қарастырамыз. Түркияға сәлем!"""
+    """Standart geometrik oranlarda kırmızı zemin üzerine beyaz ay-yıldızlı Türk Bayrağı dokusu üretir."""
     W, H = 512, 340
     img = Image.new("RGBA", (W, H), (227, 10, 23, 255))
     d = ImageDraw.Draw(img)
@@ -167,6 +210,14 @@ SURUKLE_ESIK = .008    # imleç bundan az kıpırdadıysa 'tıklama' sayılır, 
 YAKINLASMA = 0.87      # tekerlek tıkı başına yakınlaşma oranı
 
 
+# -----------------------------------------------------------------------------
+# [GELİŞTİRİCİ: Hüseyin Solak | KATMAN: Controller (Trackball Vektör Matematiği)]
+# KOD BLOĞU : _nokta, _kros, _norm, _don (Rodrigues), _dikles (Gram-Schmidt)
+# NASIL ÇALIŞIR?:
+#   - Klasik Euler açılı kameralarda kutuplara bakarken oluşan kilitlenmeyi önlemek
+#     için kameranın ileri (f) ve yukarı (u) birim vektörlerini Rodrigues döndürme
+#     formülüyle döndürür ve Gram-Schmidt yöntemiyle her adımda birbirine dikleştirir.
+# -----------------------------------------------------------------------------
 # --- trackball kamera matematiği (Vec3'ün sürüme göre değişen yöntemlerine bağlı kalmaz) ---
 def _nokta(a, b):
     return a.x * b.x + a.y * b.y + a.z * b.z
@@ -528,6 +579,15 @@ class Uygulama(Entity):
             g.sil()
         self.gezegenler.clear()
 
+    # -------------------------------------------------------------------------
+    # [GELİŞTİRİCİ: Elif Özen | KATMAN: Controller (Yeni Gezegen Laboratuvarı Modu)]
+    # KOD BLOĞU : laboratuvar_gecis() ve laboratuvar_temizle()
+    # NASIL ÇALIŞIR?:
+    #   - Mevcut Güneş Sistemi sahnesini güvenle temizleyip (Güneş merkezde kalır)
+    #     kullanıcının sıfırdan kendi yıldız sistemini kurabileceği bağımsız bir
+    #     laboratuvar sayfası açar; buradaki gezegenleri ayrı JSON dosyasında
+    #     (laboratuvar_gezegenler.json) saklar.
+    # -------------------------------------------------------------------------
     def laboratuvar_gecis(self):
         """Güneş Sistemi ile sıfırdan Yeni Laboratuvar sayfası arasında geçiş yapar."""
         if self.yuzey_modu or self.gecis_aktif:
@@ -574,7 +634,17 @@ class Uygulama(Entity):
                 and not self.yuzey_modu and not self.gecis_aktif and not self.form.enabled
             )
 
-    # ================= arayüz kurulumu (Universe Sandbox 2 tarzı yüzen HUD) =================
+    # -------------------------------------------------------------------------
+    # [GELİŞTİRİCİ: Hüseyin Solak & Oğuzhan Öcal | KATMAN: Frontend (Yüzen Koyu Cam HUD)]
+    # KOD BLOĞU : panel_kur(), alt_cubuk_kur(), arayuz_yerlestir()
+    # NASIL ÇALIŞIR?:
+    #   - panel_kur() (Hüseyin Solak): Sağ bilgi çekmecesini, atmosfer gaz yüzdesi
+    #     çubuğunu ve 40 örneklemeli canlı sıcaklık/basınç/rüzgâr çizgi grafiklerini kurar.
+    #   - alt_cubuk_kur() & arayuz_yerlestir() (Oğuzhan Öcal): Zaman kontrol kapsülünü,
+    #     laboratuvar araçlarını ve sağ üst menüyü ekranın anlık en-boy oranına
+    #     (window.aspect_ratio) göre taşma yapmayacak biçimde dinamik hizalar.
+    # -------------------------------------------------------------------------
+    # ================= arayüz kurulumu (modern yüzen koyu cam HUD) =================
     def panel_kur(self):
         self.sag_panel_grup = Entity(parent=camera.ui)
         ui = self.sag_panel_grup
@@ -610,7 +680,7 @@ class Uygulama(Entity):
         self.alt_cubuk_grup = Entity(parent=camera.ui)
         ui = self.alt_cubuk_grup
 
-        # Alt-merkez yüzen zaman / hız kapsülü (Universe Sandbox 2 tarzı)
+        # Alt-merkez yüzen zaman / hız kontrol kapsülü
         self.zaman_kapsul = Entity(parent=ui, position=(0, -.448, 0))
         yuzen_kart(self.zaman_kapsul, .285, .054, vurgu=TEMA_VURGU, z=0.95)
         self.btn_oynat = Dugme(parent=self.zaman_kapsul, text="Duraklat", position=(-.076, 0), scale=(.110, .036),
@@ -657,9 +727,14 @@ class Uygulama(Entity):
         self.btn_cikis = Dugme(parent=camera.ui, text="Çıkış", position=(0, .452), scale=(.074, .036),
                                text_size=0.84, color=Color(.58, .16, .22, .94), on_click=application.quit)
 
-        # Üst-sol yüzen gezegen kapsülü arka planı
+        # Üst-sol yüzen gezegen kapsülü arka planı ve aşağı açılan Uydu Dizini menüsü
         self.ust_sol_kapsul = Entity(parent=camera.ui, position=(-.3, .452, 0))
         self.ust_sol_bg = None
+        self.uydu_menu_acik = False
+        self.uydu_sekme_x = -0.10
+        self.uydu_menu = Entity(parent=camera.ui, enabled=False, z=-1.6)
+        self.uydu_menu_ogeler = []
+        self.uydu_menu_sinir = (-10.0, -10.0, -10.0, -10.0)
 
     def arayuz_yerlestir(self):
         """Ekran çözünürlüğüne ve en-boy oranına göre tüm yüzen HUD kartlarını tam oturtur."""
@@ -699,6 +774,16 @@ class Uygulama(Entity):
 
         self.butonlari_yenile()
 
+    # -------------------------------------------------------------------------
+    # [GELİŞTİRİCİ: Oğuzhan Öcal | KATMAN: Frontend & Controller (Konfor Ayarları & Savunma)]
+    # KOD BLOĞU : ayarlar_kur(), ekran_modu_degistir(), goktasi_gonder(), kuyruklu_yildiz_gonder()
+    # NASIL ÇALIŞIR?:
+    #   - Genel arayüz yazı boyutu, üst menü yazı ölçeği ve kamera hassasiyetini
+    #     canlı kaydırıcılarla değiştirir ve ayarlar.json dosyasına kalıcı yazar.
+    #   - Dünya'ya rastgele vektörden göktaşı veya kuyruklu yıldız fırlatır; cisim
+    #     80 birime yaklaştığında update() içinde siren çalar ve Dünya'dan otomatik
+    #     güdümlü savunma füzesi ateşlenerek tehdidi yörüngede imha eder.
+    # -------------------------------------------------------------------------
     def ayarlar_kur(self):
         f = self.ayar_menu = Entity(parent=camera.ui, enabled=False, z=-2)
         panel_cerceve(f, .52, .68, baslik="AYARLAR & KONFOR", vurgu=TEMA_VURGU, kapat=self.ayarlar_kapat, z=1)
@@ -748,6 +833,18 @@ class Uygulama(Entity):
         self.tehditler.append({'ent': e, 'hedef': self.dunya_ref, 'hiz': 35, 'fuze_kalkti': False, 'tip': 'Kuyruklu Yıldız'})
         self.ayarlar_kapat()
 
+    # -------------------------------------------------------------------------
+    # [GELİŞTİRİCİ: Elif Özen | KATMAN: Frontend & Controller (28 Parametreli Gezegen Oluşturucu)]
+    # KOD BLOĞU : form_kur(), gelismis_parametre_degistir(), _form_veri_topla(), form_onizle()
+    # NASIL ÇALIŞIR?:
+    #   1) Temel modda hızlı fizik/iklim ayarlarını, "Gelişmiş Parametreler" açıldığında
+    #      ise 4 sekmeye ayrılmış (İç Yapı, Atmosfer & Sera, Yörünge & Manyetosfer,
+    #      Jeoloji & Ova/Sıradağ Hipsometrisi) 28 mühendislik ayarını gösterir ve Tür'ü
+    #      otomatik olarak "Manuel" moda geçirir.
+    #   2) Her kaydırıcı hareketinde astrobiyoloji.py Backend modülünü çağırarak sağdaki
+    #      önizleme kartında kütleyi, yerçekimini, kaçış hızını, ESI indeksini,
+    #      yaşanabilirlik yüzdesini ve 120 tür kataloğundan evrimleşen canlıları canlı günceller.
+    # -------------------------------------------------------------------------
     def form_kur(self):
         f = self.form = Entity(parent=camera.ui, enabled=False, z=-2)
         panel_cerceve(f, 1.22, .90, baslik="GEZEGEN & ASTROBİYOLOJİ LABORATUVARI", vurgu=TEMA_YESIL, kapat=self.form_kapat, z=1)
@@ -780,10 +877,10 @@ class Uygulama(Entity):
         self.basinc = Kaydirici(self.temel_grup, -.195, -.062, .335, 0.0, 90.0, 1.0, 0.1, "Yüzey Basıncı", "bar", 1)
         self.ruzgar = Kaydirici(self.temel_grup, -.195, -.154, .335, 0, 500, 35, 5, "Rüzgâr Hızı", "km/s", 0)
         Yazi(parent=self.temel_grup,
-             text="Universe Sandbox mühendislik modu (iç yapı, sera, yörünge basıklığı, rölyef, 28 ayar) için aşağıdaki düğmeyi açın.",
+             text="Gelişmiş gezegen mühendisliği modu (iç yapı, sera, yörünge basıklığı, rölyef, 28 ayar) için aşağıdaki düğmeyi açın.",
              position=(-.575, -.228), scale=0.60, color=SOLUK)
 
-        # ---- 2) 4 SEKMELİ UNIVERSE SANDBOX GELİŞMİŞ MÜHENDİSLİK PANELİ (28 Parametre) ----
+        # ---- 2) 4 SEKMELİ GELİŞMİŞ GEZEGEN MÜHENDİSLİĞİ PANELİ (28 Parametre) ----
         self.gelismis_acik = False
         self.gelismis_grup = Entity(parent=f, enabled=False)
         sekme_adlari = ["1. İç Yapı & Fizik", "2. Atmosfer & İklim", "3. Yörünge & Dönüş", "4. Jeoloji & Arazi"]
@@ -1290,6 +1387,7 @@ class Uygulama(Entity):
               color=TEMA_KART, on_click=self.hakkinda_kapat)
 
     def form_ac(self):
+        self.uydu_menusu_kapat()
         self.ayarlar_kapat()
         self.hakkinda_kapat()
         self.sag_panel_grup.enabled = False
@@ -1310,6 +1408,7 @@ class Uygulama(Entity):
         self._lab_bos_durum_guncelle()
 
     def ayarlar_ac(self):
+        self.uydu_menusu_kapat()
         self.form_kapat()
         self.hakkinda_kapat()
         self.ayar_menu.enabled = True
@@ -1341,6 +1440,7 @@ class Uygulama(Entity):
         Kaydirici.aktif = None
 
     def hakkinda_ac(self):
+        self.uydu_menusu_kapat()
         self.form_kapat()
         self.ayarlar_kapat()
         self.kay_t = 0.0
@@ -1369,6 +1469,17 @@ class Uygulama(Entity):
             alfa = min(1, u / .7) * min(1, (U - u) / 2.5)
             t.color = Color(rgb[0], rgb[1], rgb[2], max(0, alfa))
 
+    # -------------------------------------------------------------------------
+    # [GELİŞTİRİCİ: Hüseyin Solak | KATMAN: Frontend (Üst Gezegen Barı & Açılır Uydu Sekmesi)]
+    # KOD BLOĞU : butonlari_yenile(), uydu_menusu_ac_kapa(), uydu_menusu_yenile()
+    # NASIL ÇALIŞIR?:
+    #   - Üst barda Güneş Sistemi ve tüm gezegen düğmelerini ekran genişliğine sığacak
+    #     biçimde dizer; hemen sağında toplam uydu sayısını gösteren "Uydular (29)"
+    #     açılır sekmesini oluşturur.
+    #   - Sekmeye tıklandığında uydusu olan gezegenleri yan yana sütunlar halinde açar
+    #     ve her gezegenin doğal uydularını kendi sütunu altında yukarıdan aşağıya sıralar;
+    #     herhangi bir uyduya tıklandığında kamera doğrudan o uyduya odaklanır.
+    # -------------------------------------------------------------------------
     def butonlari_yenile(self):
         for b in self.btn:
             destroy(b)
@@ -1383,11 +1494,12 @@ class Uygulama(Entity):
         ar = max(1.2, float(window.aspect_ratio))
         sol_x = -ar / 2.0 + 0.022
         sag_sinir = getattr(self, "ust_sag_sinir", ar / 2.0 - 0.54)
-        bas_w, bosluk = .124, .006
-        kullanilabilir = max(0.35, sag_sinir - sol_x)
-        w = min(.088, (kullanilabilir - bas_w - bosluk * (n + 1)) / max(1, n))
+        bas_w, uydu_w, bosluk = .124, .142, .006
+        kullanilabilir = max(0.42, sag_sinir - sol_x)
+        w = min(.086, (kullanilabilir - bas_w - uydu_w - bosluk * (n + 2) - .006) / max(1, n))
         x = sol_x
-        yazi_olcek = max(0.66, min(1.25, self.ust_menu_yazi_olcegi * (0.84 if w >= 0.072 else 0.72)))
+        yazi_olcek = max(0.66, min(1.25, self.ust_menu_yazi_olcegi * (0.84 if w >= 0.070 else 0.72)))
+        gorunur_hud = not (self.yuzey_modu or self.gecis_aktif)
 
         aktif_ana = self.aktif_ana_gezegen()
         for i, (t, g, renk) in enumerate(ad):
@@ -1405,19 +1517,238 @@ class Uygulama(Entity):
                 on_click=lambda g=g: self.sec(g, True),
             )
             if secili:
-                # Universe Sandbox 2 tarzı aktif alt vurgu çizgisi
+                # Seçili gezegen/sekme altında modern aktif vurgu çizgisi
                 cizgi = Entity(parent=b, model="quad", color=hx(renk, 1, 1.2), scale=(0.86, 0.08),
                                position=(0, -0.46, -0.05))
                 b._vurgu = cizgi
-            b.enabled = not (self.yuzey_modu or self.gecis_aktif)
+            b.enabled = gorunur_hud
             self.btn.append(b)
             x += gw + bosluk
+
+        # ---- AŞAĞI AÇILAN UYDULAR SEKMESİ ----
+        ayirici = Entity(parent=camera.ui, model="quad", color=TEMA_KENAR, scale=(.0018, .024),
+                         position=(x + .001, .452, -.05), enabled=gorunur_hud)
+        self.btn.append(ayirici)
+        x += .006
+
+        toplam_uydu = sum(len(getattr(g, "uydular", ())) for g in self.gezegenler)
+        uydu_secili_mi = bool(self.secili is not None and getattr(self.secili, "uydu_mu", False))
+        acik_mi = bool(getattr(self, "uydu_menu_acik", False))
+        aktif_sekme = uydu_secili_mi or acik_mi
+        if uydu_secili_mi:
+            uydu_etiket = f"Uydu: {self.secili.v['ad'][:9]}   "
+            uydu_renk = hx(self.secili.v["renk"], 1, 1.25)
+        else:
+            uydu_etiket = f"Uydular ({toplam_uydu})   "
+            uydu_renk = TEMA_VURGU if acik_mi else TEMA_ALTIN
+
+        self.uydu_sekme_x = x + uydu_w / 2.0
+        ub = Dugme(
+            parent=camera.ui,
+            text=uydu_etiket,
+            position=(self.uydu_sekme_x, .452),
+            scale=(uydu_w, .036),
+            text_size=max(0.66, min(1.15, yazi_olcek * 0.96)),
+            color=Color(.14, .24, .38, .97) if aktif_sekme else Color(.075, .105, .185, .92),
+            text_color=uydu_renk,
+            on_click=self.uydu_menusu_ac_kapa,
+        )
+        ok_v = ([Vec3(-1, -.55, 0), Vec3(1, -.55, 0), Vec3(0, .65, 0)] if acik_mi
+                else [Vec3(-1, .55, 0), Vec3(1, .55, 0), Vec3(0, -.65, 0)])
+        Entity(parent=ub, model=Mesh(vertices=ok_v, triangles=[(0, 1, 2)]),
+               color=uydu_renk, scale=(.038, .15, 1), position=(.39, 0, -.06),
+               double_sided=True, unlit=True)
+        if aktif_sekme:
+            Entity(parent=ub, model="quad", color=uydu_renk, scale=(0.88, 0.08),
+                   position=(0, -0.46, -0.05))
+        ub.enabled = gorunur_hud
+        self.btn.append(ub)
+        x += uydu_w + bosluk
 
         # Yüzen üst-sol kapsül arka planı
         toplam_w = max(0.2, (x - bosluk) - sol_x) + 0.018
         self.ust_sol_kapsul.position = (sol_x + (toplam_w - 0.018) / 2.0, .452, 0)
         self.ust_sol_bg = yuzen_kart(self.ust_sol_kapsul, toplam_w, .054, vurgu=None, z=0.95)
-        self.ust_sol_kapsul.enabled = not (self.yuzey_modu or self.gecis_aktif)
+        self.ust_sol_kapsul.enabled = gorunur_hud
+
+        if getattr(self, "uydu_menu_acik", False):
+            self.uydu_menusu_yenile()
+
+    def uydu_menusu_ac_kapa(self):
+        """Üst bardaki 'Uydular' açılır sekmesini açar veya kapatır."""
+        if self.yuzey_modu or self.gecis_aktif:
+            return
+        self.sag_tik_menu.enabled = False
+        self.uydu_menu_acik = not self.uydu_menu_acik
+        if not self.uydu_menu_acik:
+            self.uydu_menu.enabled = False
+        self.butonlari_yenile()
+
+    def uydu_menusu_kapat(self):
+        if getattr(self, "uydu_menu_acik", False):
+            self.uydu_menu_acik = False
+            self.uydu_menu.enabled = False
+            self.butonlari_yenile()
+
+    def uydu_menusu_yenile(self):
+        """Hangi gezegende hangi uydular varsa gezegen sütunları altında aşağı doğru sıralar."""
+        for e in getattr(self, "uydu_menu_ogeler", ()):
+            destroy(e)
+        self.uydu_menu_ogeler = []
+
+        if not self.uydu_menu_acik or self.yuzey_modu or self.gecis_aktif:
+            self.uydu_menu.enabled = False
+            return
+
+        uydulu = [g for g in self.gezegenler if getattr(g, "uydular", [])]
+        uydusuz = [g.v["ad"] for g in self.gezegenler if not getattr(g, "uydular", [])]
+        ar = max(1.2, float(window.aspect_ratio))
+        sol_sinir = -ar / 2.0 + 0.022
+        sag_panel_sol = (ar / 2.0 - self.panel_w - 0.028) if self.sag_panel_grup.enabled else (ar / 2.0 - 0.024)
+        maks_menu_w = max(0.54, sag_panel_sol - sol_sinir)
+        ust_y = 0.416
+
+        if not uydulu:
+            menu_w, menu_h = min(0.56, maks_menu_w), 0.135
+            cx = max(sol_sinir + menu_w / 2.0, min(sag_panel_sol - menu_w / 2.0, self.uydu_sekme_x))
+            cy = ust_y - menu_h / 2.0
+            self.uydu_menu.position = (cx, cy, -1.6)
+            self.uydu_menu_ogeler.append(yuzen_kart(self.uydu_menu, menu_w, menu_h, vurgu=TEMA_VURGU, z=0.4, collider="box"))
+            self.uydu_menu_ogeler.append(Yazi(
+                parent=self.uydu_menu, text="GEZEGEN UYDULARI DİZİNİ",
+                position=(-menu_w / 2 + .022, menu_h / 2 - .022), scale=.76, color=TEMA_VURGU,
+            ))
+            mesaj = ("Bu sistemde henüz doğal uydusu olan bir gezegen bulunmuyor.\n"
+                     "'+ Yeni Gezegen' penceresinden uydulu gezegenler oluşturabilirsiniz.")
+            self.uydu_menu_ogeler.append(Yazi(
+                parent=self.uydu_menu, text=mesaj,
+                position=(-menu_w / 2 + .022, menu_h / 2 - .058), scale=.66, color=SOLUK,
+            ))
+            self.uydu_menu_sinir = (cx - menu_w / 2, cx + menu_w / 2, cy - menu_h / 2, cy + menu_h / 2)
+            self.uydu_menu.enabled = True
+            return
+
+        maks_sutun = min(len(uydulu), 7)
+        bloklar = [uydulu[i:i + maks_sutun] for i in range(0, len(uydulu), maks_sutun)]
+        pad_x, col_gap = 0.018, 0.010
+        col_w = min(0.148, (maks_menu_w - 2 * pad_x - col_gap * (maks_sutun - 1)) / max(1, maks_sutun))
+        menu_w = 2 * pad_x + maks_sutun * col_w + (maks_sutun - 1) * col_gap
+
+        cok_blok = len(bloklar) > 1
+        gh = 0.028 if cok_blok else 0.031
+        uh = 0.022 if cok_blok else 0.025
+        u_adim = 0.026 if cok_blok else 0.029
+        baslik_h = 0.046
+        alt_not_h = 0.034 if uydusuz else 0.014
+
+        blok_yukseklikleri = [gh + 0.008 + max(len(g.uydular) for g in bl) * u_adim for bl in bloklar]
+        icerik_h = sum(blok_yukseklikleri) + (len(bloklar) - 1) * 0.016
+        menu_h = baslik_h + icerik_h + alt_not_h
+
+        cx = sol_sinir + menu_w / 2.0
+        cy = ust_y - menu_h / 2.0
+        self.uydu_menu.position = (cx, cy, -1.6)
+        self.uydu_menu_ogeler.append(yuzen_kart(self.uydu_menu, menu_w, menu_h, vurgu=TEMA_VURGU, z=0.5, collider="box"))
+
+        toplam_uydu = sum(len(g.uydular) for g in uydulu)
+        sol_ic = -menu_w / 2.0 + pad_x
+        ust_ic = menu_h / 2.0
+
+        self.uydu_menu_ogeler.append(Yazi(
+            parent=self.uydu_menu,
+            text=f"GEZEGENLERİN DOĞAL UYDULARI  ({len(uydulu)} Gezegen | {toplam_uydu} Uydu)",
+            position=(sol_ic, ust_ic - .016), scale=.74, color=TEMA_VURGU,
+        ))
+        self.uydu_menu_ogeler.append(Yazi(
+            parent=self.uydu_menu,
+            text="Odaklanmak istediğiniz uyduyu seçin",
+            origin=(.5, 0), position=(menu_w / 2.0 - .095, ust_ic - .024), scale=.63, color=SOLUK,
+        ))
+        self.uydu_menu_ogeler.append(Dugme(
+            parent=self.uydu_menu, text="Kapat",
+            position=(menu_w / 2.0 - .044, ust_ic - .024), scale=(.064, .024),
+            text_size=.64, color=Color(.42, .16, .20, .92), on_click=self.uydu_menusu_kapat,
+        ))
+        self.uydu_menu_ogeler.append(Entity(
+            parent=self.uydu_menu, model="quad", color=TEMA_KENAR,
+            scale=(menu_w - 2 * pad_x, .0015), position=(0, ust_ic - .042, .1),
+        ))
+
+        aktif_ana = self.aktif_ana_gezegen()
+        y_blok_ust = ust_ic - baslik_h - 0.004
+
+        for bl, bl_h in zip(bloklar, blok_yukseklikleri):
+            for c_i, g in enumerate(bl):
+                u_list = g.uydular
+                col_cx = sol_ic + col_w / 2.0 + c_i * (col_w + col_gap)
+                ana_secili = (aktif_ana is g)
+                sutun_h = gh + 0.008 + len(u_list) * u_adim + 0.006
+
+                # Sütun arka plan kutusu
+                self.uydu_menu_ogeler.append(Entity(
+                    parent=self.uydu_menu, model="quad",
+                    color=Color(.082, .125, .210, .82) if ana_secili else Color(.044, .060, .108, .72),
+                    scale=(col_w + .004, sutun_h),
+                    position=(col_cx, y_blok_ust - sutun_h / 2.0 + .004, .32),
+                ))
+
+                # Gezegen sütun başlığı (tıklanırsa ana gezegene odaklanır)
+                g_renk = hx(g.v["renk"], 1, 1.25)
+                gb = Dugme(
+                    parent=self.uydu_menu,
+                    text=f"{g.v['ad']} ({len(u_list)})",
+                    position=(col_cx, y_blok_ust - gh / 2.0),
+                    scale=(col_w, gh),
+                    text_size=.70 if len(g.v["ad"]) <= 9 else .62,
+                    color=Color(.15, .23, .36, .96) if ana_secili else Color(.095, .130, .215, .95),
+                    text_color=g_renk,
+                    on_click=lambda g=g: self.sec(g, True),
+                )
+                Entity(parent=gb, model="quad", color=g_renk, scale=(0.94, 0.09),
+                       position=(0, -0.46, -0.05))
+                self.uydu_menu_ogeler.append(gb)
+
+                # Gezegenin uyduları: yukarıdan aşağıya doğru alt alta sıralanır
+                y_u = y_blok_ust - gh - 0.008 - uh / 2.0
+                for u in u_list:
+                    sec_u = (self.secili is u)
+                    u_renk = hx(u.v["renk"], 1, 1.22)
+                    ub_u = Dugme(
+                        parent=self.uydu_menu,
+                        text=f"  {u.v['ad']}",
+                        position=(col_cx, y_u),
+                        scale=(col_w, uh),
+                        text_size=.66 if len(u.v["ad"]) <= 10 else .58,
+                        color=Color(.19, .35, .54, .97) if sec_u else Color(.068, .094, .160, .92),
+                        text_color=u_renk if sec_u else YAZI,
+                        on_click=lambda u=u: self.sec(u, True),
+                    )
+                    # Sol iç kenarda uydunun kendi renginde dairesel ikon
+                    nokta_r = 0.0075
+                    Entity(
+                        parent=ub_u, model="circle", color=u_renk,
+                        scale=(nokta_r / col_w, nokta_r / uh),
+                        position=(-0.39, 0, -0.06), unlit=True,
+                    )
+                    self.uydu_menu_ogeler.append(ub_u)
+                    y_u -= u_adim
+
+            y_blok_ust -= bl_h + 0.016
+
+        if uydusuz:
+            self.uydu_menu_ogeler.append(Entity(
+                parent=self.uydu_menu, model="quad", color=TEMA_KENAR,
+                scale=(menu_w - 2 * pad_x, .0014), position=(0, -menu_h / 2.0 + .030, .1),
+            ))
+            yok_metin = "Doğal uydusu olmayan gezegenler: " + ", ".join(uydusuz[:8])
+            self.uydu_menu_ogeler.append(Yazi(
+                parent=self.uydu_menu, text=yok_metin,
+                position=(sol_ic, -menu_h / 2.0 + .021), scale=.63, color=SOLUK,
+            ))
+
+        self.uydu_menu_sinir = (cx - menu_w / 2 - .02, cx + menu_w / 2 + .02,
+                                cy - menu_h / 2 - .02, cy + menu_h / 2 + .02)
+        self.uydu_menu.enabled = True
 
     def bolge_degistir(self):
         if not self.mevcut_bolgeler:
@@ -1502,6 +1833,9 @@ class Uygulama(Entity):
         self.hiz_yazi.text = f"{HIZLAR[self.hiz]}x"
 
     def sec(self, g, uzaklik_sifirla=False):
+        if getattr(self, "uydu_menu_acik", False):
+            self.uydu_menu_acik = False
+            self.uydu_menu.enabled = False
         degisti = g is not self.secili
         self.secili = g
         if g is None:
@@ -1520,6 +1854,18 @@ class Uygulama(Entity):
         if g is not None:
             self.canli()
 
+    # -------------------------------------------------------------------------
+    # [GELİŞTİRİCİ: Burçin Karakuş | KATMAN: Controller (Yüzey Keşfi, Uçan Platform & Etkileşim)]
+    # KOD BLOĞU : bayrak_dik(), numune_topla(), yuzey_modunu_baslat(), yuzey_modunu_aktiflestir()
+    # NASIL ÇALIŞIR?:
+    #   - yuzey_modunu_baslat(): Uzay kamerasını tıklanan gezegene doğru kübik yavaşlamayla
+    #     yaklaştırır ve atmosfer renginde yumuşak geçiş perdesi açar.
+    #   - yuzey_modunu_aktiflestir(): yuzey_motoru.GercekciYuzey'i kurar, sırt çantasında
+    #     "BOĞAZLIYAN M.Y.O." yazan eklemli astronotu yerleştirir ve yüzey HUD panelini açar.
+    #   - platform_ucus_degistir() ve platform_yuzeye_in(): Astronot kontrol konsoluna
+    #     yaklaşıp [E]'ye bastığında platformu uzay gemisi gibi uçurur; gaz devlerinde
+    #     katı yüzey olmadığı uyarısını gösterir.
+    # -------------------------------------------------------------------------
     # ================= YÜZEY, TÜRK BAYRAĞI DİKME VE NUMUNE TOPLAMA =================
     def yuzey_hud_guncelle(self):
         self.yh_envanter.text = (
@@ -1604,6 +1950,7 @@ class Uygulama(Entity):
         self.yuzey_modunu_baslat()
 
     def yuzey_modunu_baslat(self):
+        self.uydu_menusu_kapat()
         self.sag_tik_menu.enabled = False
         self.yz.kapat()
         g = self.sag_tik_gezegen
@@ -1783,6 +2130,16 @@ class Uygulama(Entity):
         self.surukle_bitir()
         self._lab_bos_durum_guncelle()
 
+    # -------------------------------------------------------------------------
+    # [GELİŞTİRİCİ: Elif Özen | KATMAN: Controller (Göktaşı Çarpışmalı Gezegen Doğuşu)]
+    # KOD BLOĞU : olustur() ve sil()
+    # NASIL ÇALIŞIR?:
+    #   - Formdaki 28 parametreyi ve astrobiyoloji analizini toplar; Kepler'in 3. Yasası
+    #     (periyot = au^1.5 * 365.25) ile gezegeni dengeli bir yörüngeye yerleştirir.
+    #   - Gezegeni başlangıçta 0.0001 ölçeğinde kurup çevresinde 45 adet kızgın göktaşı
+    #     (proto-gezegen birikimi / accretion) oluşturur; göktaşları merkeze çarpıp
+    #     birleştikçe gezegen gerçek yarıçapına büyür ve JSON dosyasına kaydedilir.
+    # -------------------------------------------------------------------------
     def olustur(self):
         v, fiz, bio = self._form_veri_topla()
         # Otomatik dengeli yörünge yerleşimi (AU ayarına gerek yok; boş laboratuvarda yakından başlar)
@@ -1899,6 +2256,7 @@ class Uygulama(Entity):
         elif key == "left mouse down":
             if not self.ui_ustunde():
                 self.sag_tik_menu.enabled = False
+                self.uydu_menusu_kapat()
                 if self.ctrl_basili():
                     mod = "pan"                       # Ctrl + sol: kaydır (touchpad için)
                 elif self.shift_basili() and self.secili:
@@ -1911,6 +2269,7 @@ class Uygulama(Entity):
         elif key in ("right mouse down", "middle mouse down"):
             if not self.ui_ustunde():
                 self.sag_tik_menu.enabled = False
+                self.uydu_menusu_kapat()
                 if key == "middle mouse down":
                     self.surukle_orta = True
                 self.surukle_baslat("pan", "right" if key.startswith("right") else "middle")
@@ -1943,6 +2302,8 @@ class Uygulama(Entity):
         elif key == "escape":
             if self.yz.acik():
                 self.yz.kapat()
+            elif getattr(self, "uydu_menu_acik", False):
+                self.uydu_menusu_kapat()
             elif self.sag_tik_menu.enabled:
                 self.sag_tik_menu.enabled = False
             elif self.hak.enabled:
@@ -2081,7 +2442,17 @@ class Uygulama(Entity):
             e.model = Mesh(vertices=[Vec3(self.PX + i / 39 * bar_w, y - .038 + (v - lo) / r * .022, -.02)
                                      for i, v in enumerate(h)], mode="line", thickness=2)
 
-    # ================= KAMERA SİSTEMİ (Universe Sandbox tarzı, kutupsuz trackball) =================
+    # -------------------------------------------------------------------------
+    # [GELİŞTİRİCİ: Hüseyin Solak | KATMAN: Controller (Kutupsuz 3B Trackball Kamera)]
+    # KOD BLOĞU : don_kamera(), kamera_yonlendir(), kamera_girdi(), kamera()
+    # NASIL ÇALIŞIR?:
+    #   - Sol fare sürüklemesiyle kamerayı kendi yerel eksenleri etrafında kutup sınırı
+    #     olmadan döndürür ve bırakıldığında üstel sönümlü atalet (inertia) uygular.
+    #   - Sağ/orta sürüklemede görüş açısına (vfov) orantılı kaydırma (pan), tekerlekte
+    #     ise gezegen yarıçapına duyarlı logaritmik yakınlaşma ve dinamik yakın kesme
+    #     düzlemi (clip_plane_near) ayarı yaparak gezegenin içine girilmesini önler.
+    # -------------------------------------------------------------------------
+    # ================= KAMERA SİSTEMİ (serbest 3B, kutupsuz trackball) =================
     #  Sol sürükle          : kamerayı döndür. Fareyi hangi yöne çekersen sahne o yöne döner (kutup/limit yok)
     #  Sağ veya orta sürükle: görüntüyü kaydır (pan)      |  Ctrl + sol sürükle de aynı işi yapar
     #  Shift + sol sürükle  : seçili gezegeni elle çevir
@@ -2391,6 +2762,15 @@ class Uygulama(Entity):
                 self.kam_f, self.kam_u = hf, hu
                 self.yon_hedef = None
 
+    # -------------------------------------------------------------------------
+    # [GELİŞTİRİCİ: Burçin Karakuş | KATMAN: Controller (1./3. Şahıs Yüzey Kamerası)]
+    # KOD BLOĞU : yuzey_kamera(dt, ani)
+    # NASIL ÇALIŞIR?:
+    #   - [V] tuşuyla astronotun gözünden 1. Şahıs ve dışarıdan takip eden 3. Şahıs
+    #     kamera açıları arasında geçiş yapar; camera.setHpr(..., 0.0) ile yatış (roll)
+    #     açısını sıfıra kilitleyerek binaların ve ufkun yamuk görünmesini kesin önler.
+    #   - Her karede 360° atmosfer kubbesini (gok_kubbe) kameranın tam merkezine taşır.
+    # -------------------------------------------------------------------------
     # ---- yüzey kamerası (düz ufuk / sıfır roll garantisi + 3. şahıs / 1. şahıs) ----
     def yuzey_kamera(self, dt, ani=False):
         """Sıfır eğimli (roll=0) yüzey kamerası: binalar ve ufuk her zaman tam dikey görünür."""
@@ -2828,8 +3208,14 @@ class Uygulama(Entity):
             if (Vec3(*p) - camera.world_position).dot(camera.forward) > 0:
                 sp = g.govde.screen_position
                 y_offset = (0.032 + g.r * 0.02) if uydu_mu else (0.05 + g.r * 0.015)
-                t.position = (sp[0], sp[1] + y_offset)
-                t.enabled = (sp[0] < sag_panel_sol) and (abs(sp[1] + y_offset) < 0.42)
+                tx, ty = sp[0], sp[1] + y_offset
+                t.position = (tx, ty)
+                gor = (tx < sag_panel_sol) and (abs(ty) < 0.42)
+                if gor and getattr(self, "uydu_menu_acik", False):
+                    mx0, mx1, my0, my1 = self.uydu_menu_sinir
+                    if mx0 <= tx <= mx1 and my0 <= ty <= my1:
+                        gor = False
+                t.enabled = gor
             else:
                 t.enabled = False
 

@@ -5,6 +5,22 @@ Ardından kamera uzaktan yaklaşarak ana ekran açılır. Herhangi bir tuşla at
 Amblem: program klasörüne bozok_logo.png (şeffaf arka planlı PNG önerilir) koyun. Dosya yoksa.
 geçici bir yer tutucu amblem çizilir.
 """
+# =============================================================================
+# PROJE      : Samanyolu ve Güneş Sistemi 3B Bilgi Simülasyonu
+# MODÜL      : acilis.py — Sinematik Gezegen Çarpışması ve Üniversite Amblem Açılışı
+# GELİŞTİRİCİ: Hüseyin Solak (Proje Lideri)
+# KATMAN     : Frontend (Açılış Sinematiği ve Görsel Geçiş Katmanı)
+#
+# BU DOSYA NASIL ÇALIŞIR?:
+#   1) kure_gorseli(): dokular.py'de üretilen düzlemsel Dünya ve Mars haritalarını
+#      ters küresel trigonometri (atan2, asin) ve Lambert ışıklandırmasıyla 2B küre
+#      diskine dönüştürür.
+#   2) Acilis sınıfı: Ana simülasyonu geçici olarak beklemeye alır (u.enabled = False);
+#      2,5 saniyelik ivmeli hareketle Dünya ve Mars'ı ekran merkezinde çarpıştırır,
+#      ses.py üzerinden sentezlenen patlama sesini çalar, şok halkalarıyla birlikte
+#      5 ekip üyesinin isimlerini ekrana saçar ve merkezde Yozgat Bozok Üniversitesi
+#      amblemini oluşturup yumuşak kamera yaklaşmasıyla ana sahneyi başlatır.
+# =============================================================================
 import math
 import os
 import random

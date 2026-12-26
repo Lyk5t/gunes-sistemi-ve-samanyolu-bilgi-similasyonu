@@ -1,5 +1,21 @@
 """Gerçekçi gezegen yüzeyleri (yalnızca Pillow): renk dokusu, kabartma (normal) haritası,
 okyanus parlaklığı + şehir ışıkları haritası, bulut katmanı ve Samanyolu arka planı."""
+# =============================================================================
+# PROJE      : Samanyolu ve Güneş Sistemi 3B Bilgi Simülasyonu
+# MODÜL      : dokular.py — Prosedürel Gezegen Doku ve Normal Haritası Sentezleyicisi
+# GELİŞTİRİCİ: Hüseyin Solak (Genel Doku Motoru, Güneş Sistemi, Gaz Devleri ve Samanyolu)
+#              Elif Özen (ekzo_dunya: Yeni Gezegen Laboratuvarı Parametrik Doku Sentezi)
+# KATMAN     : Backend -> Frontend Köprüsü (Matematiksel Görüntü İşleme Katmanı)
+#
+# BU DOSYA NASIL ÇALIŞIR?:
+#   - Dışarıdan hiçbir hazır resim (.jpg/.png) yüklemeden yalnızca Python Pillow
+#     kütüphanesi ve fraktal matematikle 1536x768 ve 2048x1024 yüksek çözünürlüklü
+#     küresel gezegen kaplamaları üretir.
+#   - Kürenin birleşme çizgisinde iz kalmaması için yatayda dikişsiz (seamless)
+#     alfa-gradyan harmanlama tekniği kullanır.
+#   - Yükseklik haritası üzerinde 3x3 Sobel türev çekirdeği çalıştırarak GPU'nun
+#     ışık/gölge hesabında kullandığı RGB Normal Map (kabartma haritası) üretir.
+# =============================================================================
 import math
 import random
 from types import SimpleNamespace
@@ -24,6 +40,17 @@ def ton(rgb, k):
     return tuple(max(0, min(255, int(c * k))) for c in rgb)
 
 
+# -----------------------------------------------------------------------------
+# [GELİŞTİRİCİ: Hüseyin Solak | KATMAN: Matematiksel Görüntü Sentezi]
+# KOD BLOĞU : gurultu(...) ve normal_harita(...)
+# NASIL ÇALIŞIR?:
+#   - gurultu(): 6-7 oktav boyunca frekansı ikiye katlanan (2^o) rastgele ızgaraları
+#     bikübik interpolasyonla büyütüp üst üste bindirerek FBM (Fraktal Brown Hareketi)
+#     üretir; sağ kenardaki F genişlikli fazlalığı sol kenarla doğrusal maskeyle
+#     harmanlayarak 360 derece dikişsiz küre dokusu elde eder.
+#   - normal_harita(): Gri tonlamalı yükseklik görüntüsüne X ve Y yönlü 3x3 Sobel
+#     konvolüsyon matrisi uygulayarak yüzey eğim vektörlerini (R, G, B) kodlar.
+# -----------------------------------------------------------------------------
 def gurultu(R, oktav=6, p=0.55, en=1.0, boy=1.0):
     """Yatayda dikişsiz fraktal gürültü (gri, 0-255)."""
     F = W // 8
@@ -50,6 +77,17 @@ def normal_harita(h, guc=2.0):
     return Image.merge("RGB", (h.filter(kx), h.filter(ky), Image.new("L", h.size, 255)))
 
 
+# -----------------------------------------------------------------------------
+# [GELİŞTİRİCİ: Hüseyin Solak | KATMAN: Prosedürel Gezegen Dokuları]
+# KOD BLOĞU : kaya(...) ve dunya(...)
+# NASIL ÇALIŞIR?:
+#   - kaya(): Merkür, Mars ve kayalık uydular için fraktal baz arazi üzerine çukur
+#     gölgeli ve aydınlık kenarlı çarpma kraterleri (dikiş sınırında taşma korumalı)
+#     ile isteğe bağlı kutup buz takkeleri işler.
+#   - dunya(): Yükseklik eşiğiyle derin deniz, sığ kıyı şeridi ve kıtaları ayırır;
+#     enleme bağlı kutup buzulları, bağımsız dönen RGBA bulut katmanı ve yalnızca
+#     karalarda, buzullardan uzakta kümelenen gece şehir ışıkları (ozel haritası) üretir.
+# -----------------------------------------------------------------------------
 # ---------------- kayalık gezegenler ----------------
 def kaya(R, pal, krater=90, kutup=False):
     koyu, orta, acik = pal
@@ -124,6 +162,19 @@ def dunya(R, ayri_bulut=True):
     return img.filter(ImageFilter.GaussianBlur(.6)), normal, ozel, None
 
 
+# -----------------------------------------------------------------------------
+# [GELİŞTİRİCİ: Elif Özen | KATMAN: Yeni Gezegen Oluşturucu Doku Sentezi]
+# KOD BLOĞU : ekzo_dunya(R, v, ayri_bulut=True)
+# NASIL ÇALIŞIR?:
+#   1) Yeni oluşturulan gezegenlerin Dünya'nın kopyası görünmemesi için kullanıcının
+#      seçtiği su oranı (%), yüzey kimyası (Demir Oksit, Karbon, Bazalt, Kükürt),
+#      yıldız ışığı akısı, sıcaklık ve bulut örtüsü parametrelerini okur.
+#   2) Su oranından dinamik kıta/okyanus eşiği (esik = 72 + su_orani * 1.38) hesaplar;
+#      %92 suda takımadalar, %35 suda dev süper-kıtalar oluşturur.
+#   3) Yaşanabilirlik skoru %20 altındaysa çıplak mineral kıtalar, loş yıldız altında
+#      bordo-mor biyolüminesans bitki örtüsü, %80+ Zeki Uygarlık Adayı ve Oksijen-Azot
+#      atmosferinde ise gece yarımküresinde parlayan koloni şehir ışıkları sentezler.
+# -----------------------------------------------------------------------------
 # ---------------- Özel Ekzogezegen / Okyanus Dünyası (Dünya kopyası değil, parametreye özgü!) ----------------
 def ekzo_dunya(R, v, ayri_bulut=True):
     """Özel oluşturulan yaşanabilir veya okyanus gezegenleri için kimya/su/sıcaklık/ışığa özgü benzersiz harita."""
@@ -229,6 +280,20 @@ def ekzo_dunya(R, v, ayri_bulut=True):
     return img.filter(ImageFilter.GaussianBlur(.6)), normal, ozel, None
 
 
+# -----------------------------------------------------------------------------
+# [GELİŞTİRİCİ: Hüseyin Solak | KATMAN: Gaz Devleri, Halkalar ve Uzay Arka Planı]
+# KOD BLOĞU : gaz(...), gunes(...), halka_seridi(...), uzay(...), doku_uret(...)
+# NASIL ÇALIŞIR?:
+#   - gaz(): Sinüs harmonikleriyle yatay bulut kuşakları üretir, her piksel satırını
+#     sinüzoidal jet akımı miktarında kaydırarak Jüpiter/Satürn türbülansını ve
+#     Büyük Kırmızı Leke gibi antisiklonik fırtına ovallerini çizer.
+#   - halka_seridi(): Cassini bölümü gibi doğal boşluklar içeren yarı saydam RGBA
+#     halka kesiti üretir.
+#   - uzay(): Gauss dağılımlı kıvrımlı Samanyolu kuşağı, karanlık toz yarıkları,
+#     renkli bulutsular (nebula) ve 14.000 yıldızlı derin uzay haritasını oluşturur.
+#   - doku_uret(): Gezegenin adına ve kimyasal parametrelerine göre deterministik
+#     (her açılışta aynı sonucu veren) rastgelelik tohumu kurup ilgili haritaları döndürür.
+# -----------------------------------------------------------------------------
 # ---------------- gaz devleri ----------------
 def gaz(R, pal, bant=.55, leke=None, firtina=26):
     koyu, orta, acik = pal

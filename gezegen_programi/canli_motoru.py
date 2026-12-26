@@ -18,12 +18,39 @@ Her türün DNA'sı (boyut, sırt: yelken/dikenli/kristal/plakalı/ışıklı/h�
 baş: boynuz/çene/ibik/fener/siklop/çokgöz/gaga/anten/taç, kuyruk: uzun/kamçı/topuz/yelpaze/çatallı)
 3B mesh üzerine gerçekten inşa edilir -> 120 türün tamamı görsel ve fiziksel olarak ayırt edilir.
 """
+# =============================================================================
+# PROJE      : Samanyolu ve Güneş Sistemi 3B Bilgi Simülasyonu
+# MODÜL      : canli_motoru.py — 120 Tür Prosedürel 3B Canlı Morfolojisi ve Fizik Motoru
+# GELİŞTİRİCİ: Elif Özen (Yeni Gezegen Oluşturma & Biyosfer Simülasyonu Sorumlusu)
+# KATMAN     : Frontend (3B Organik Mesh & GLSL Gölgelendirici) + Fizik Controller
+#
+# BU DOSYA NASIL ÇALIŞIR?:
+#   1) Hiçbir harici 3B model (.obj/.gltf) veya yapay zekâ ağırlık dosyası indirmeden,
+#      elipsoid, kapsül ve aerodinamik kanat kesitlerini matematiksel olarak birleştirip
+#      12 farklı hayvan iskeletini ve DNA organlarını (boynuz, sırt yelkeni, fener,
+#      kristal sırt, topuz kuyruk vb.) çalışma anında inşa eder.
+#   2) FS_ORGANIK gölgelendiricisiyle canlı derisine prosedürel benek/pul dokusu,
+#      Subsurface Scattering (deri altı ışık saçılımı) ve gece parlayan biyolüminesans verir.
+#   3) Her karede gezegenin gerçek yerçekimi ivmesini (g), arazi eğimini (pitch/roll),
+#      canlılar arası çarpışma önleme kuvvetini (Boids Separation) ve eklem yürüyüş/uçuş
+#      fazlarını hesaplayarak robotik olmayan gerçekçi organik hareket üretir.
+# =============================================================================
 import math
 
 from ursina import Entity, Mesh, Shader, Vec3, destroy
 from ursina.color import Color
 
 
+# -----------------------------------------------------------------------------
+# [GELİŞTİRİCİ: Elif Özen | KATMAN: Frontend (GLSL Organik Deri Gölgelendiricisi)]
+# KOD BLOĞU : VS_ORGANIK ve FS_ORGANIK
+# NASIL ÇALIŞIR?:
+#   - Canlıların plastik/robot gibi görünmesini önlemek için köşe rengi üzerine
+#     2 ölçekli 2B Value Noise (vn2) deri deseni işler.
+#   - Wrap Diffuse (yumuşak sarma ışık) ve SSS (Subsurface Scattering: ışığın ince
+#     organik dokudan süzülmesi) denklemlerini uygular; biyolüminesans türlerde
+#     gece katsayısına (gece_k) bağlı kendinden ışıma (emit) üretir.
+# -----------------------------------------------------------------------------
 VS_ORGANIK = """#version 140
 uniform mat4 p3d_ModelViewProjectionMatrix;
 uniform mat4 p3d_ModelViewMatrix;
@@ -298,7 +325,16 @@ def _dna_kuyruk_ekle(v, n, c, t, kuyruk_tip, c_sirt, c_karin, c_parlak):
 
 
 # =====================================================================
-#  12 VÜCUT PLANLI CANLI VE FİZİK SİSTEMİ
+#  12 VÜCUT PLANLI CANLI VE FİZİK SİSTEMİ — GELİŞTİRİCİ: ELİF ÖZEN
+#  NASIL ÇALIŞIR?:
+#    - uret_tur(): Astrobiyoloji motorundan gelen DNA sözlüğüne göre 12 farklı
+#      vücut planından birini seçer; yerçekimine göre boy/en oranını ölçekler
+#      (düşük yerçekiminde uzun ve zarif, yüksek yerçekiminde basık ve kalın bacaklı)
+#      ve hareketli eklem düğümlerini (boyun, kanatlar, bacaklar, segmentler) kurar.
+#    - guncelle(): Her karede (dt) sürü içi itme kuvveti, bina/kaya engelinden kaçınma,
+#      astronot yaklaşınca ürkek türlerin zıplayarak kaçması, zeki yerli NPC türlerin
+#      astronota dönüp el sallayarak selam vermesi, arazinin gerçek eğimine göre
+#      gövde yatışı (_arazi_egimi) ve ters fazlı eklem yürüyüş/kanat çırpma fiziğini işletir.
 # =====================================================================
 class CanliFizikSistemi:
     """12 Bauplan ve 120 DNA türünü 3B yüzeyde gerçek fizik motoruyla yönetir."""

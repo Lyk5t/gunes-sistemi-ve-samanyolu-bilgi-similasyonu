@@ -14,6 +14,26 @@
     gaz/buz devlerinde akan bulut denizi üstünde keşif platformu (Satürn'de dev halkalar).
   - Tüm geometri birleştirilmiş (batched) mesh'lerdir -> minimum draw call, yük ekran kartında (GPU).
 """
+# =============================================================================
+# PROJE      : Samanyolu ve Güneş Sistemi 3B Bilgi Simülasyonu
+# MODÜL      : yuzey_motoru.py — 3B Açık Dünya Gezegen Yüzeyi, Atmosfer ve LOD Motoru
+# GELİŞTİRİCİ: Burçin Karakuş
+# KATMAN     : Frontend (7 Özel GLSL 1.40 Gölgelendirici + Prosedürel 3B Açık Dünya)
+#              & Controller (Dinamik Chunk Streaming, Biyom Algılama ve Uçan Platform)
+#
+# BU DOSYA NASIL ÇALIŞIR?:
+#   1) Uzay-Yüzey Tutarlılığı (bolge_algila): Kullanıcının uzaydan gezegen küresi üzerinde
+#      sağ tıkladığı 3B noktayı gezegenin yerel eksenine çevirir, tam enlem-boylam (UV)
+#      pikselinden gerçek doku rengini, şehir/okyanus maskesini ve Güneş açısını okuyarak
+#      dışarıdan görünen yerle yüzeye inilen yerin birebir aynı olmasını sağlar.
+#   2) Sonsuz 360° Atmosfer (SkyDome): Gökyüzü kubbesi arka plan katmanında (background bin)
+#      derinlik yazımı kapalı olarak her karede kamerayı takip eder; atmosfer tüm gezegeni sarar.
+#   3) 7x7 Chunk Streaming ve 3 Kademeli LOD: 9 km x 9 km gezegen yüzeyini tek seferde
+#      belleğe yüklemek yerine oyuncunun çevresinde 96x96 metrelik parçaları (chunk)
+#      yakında yüksek (29x29), uzakta düşük (9x9 + 14m etek/skirt) çözünürlükle akıtır.
+#   4) Hipsometrik Jeomorfoloji: Yüzeyin %70'inden fazlasını yürünür/uçulur geniş düz ovalar,
+#      yalnızca tektonik kuşakları keskin Ridged Multifractal sıradağlar olarak şekillendirir.
+# =============================================================================
 import math
 import random
 import time
@@ -78,6 +98,18 @@ def gezegen_bolgeleri(v):
     return ["Otomatik", "Tümü", "Doğal Arazi", "Kutup Bölgesi", "Krater Vadisi"]
 
 
+# -----------------------------------------------------------------------------
+# [GELİŞTİRİCİ: Burçin Karakuş | KATMAN: Controller (Küresel Işın İzleme & Biyom Algılama)]
+# KOD BLOĞU : bolge_algila(gezegen, hit_world_pos)
+# NASIL ÇALIŞIR?:
+#   1) Tıklanan noktanın yüzey normali (n_world) ile Güneş yönünün (sun_dir_w) skaler
+#      çarpımından (dot product) Gündüz (>0.22), Gün Batımı veya Gece durumunu bulur.
+#   2) Panda3D getRelativePoint() ile gezegenin o anki eksen eğikliği ve kendi dönüş
+#      kuaterniyonunu tersine çevirerek tıklanan noktanın küre üzerindeki yerel (lx,ly,lz)
+#      koordinatını sıfır hatayla hesaplar; buradan enlem (asin) ve boylamı (atan2) çıkarır.
+#   3) Küre dokusunun (u, v) piksel komşuluğunu tarayarak kutuplarda buzulu, Dünya'nın
+#      ışıklı kara bölgelerinde Ilıman Kıyı Şehrini, okyanusta ise Deniz Platformunu seçer.
+# -----------------------------------------------------------------------------
 def bolge_algila(gezegen, hit_world_pos=None):
     """Gezegende sağ tıklanan 3B noktaya göre (bölge_adı, zaman_dilimi, enlem_derece, hit_rgb) döndürür.
     hit_rgb: tıklanan noktadaki uzay dokusunun gerçek (r,g,b) rengi -> dış görünümle birebir uyum.
@@ -266,7 +298,13 @@ vec3 aces(vec3 x) {
 """
 
 # =====================================================================
-#  1) ARAZİ GÖLGELENDİRİCİSİ (eğim/yükseklik splatting + mikro kabartma + sis)
+#  1) ARAZİ GÖLGELENDİRİCİSİ — GELİŞTİRİCİ: BURÇİN KARAKUŞ (Frontend / GPU)
+#  NASIL ÇALIŞIR?:
+#    - dFdx ve dFdy ekran uzayı türevleriyle pikselin arazide kapladığı ayak izini (fp)
+#      ölçer; Nyquist sınırını aşan yüksek frekanslı gürültü oktavlarını otomatik süzerek
+#      (fbm_aa) yakında santimetre keskinliğinde kum/çim/regolit detayı verirken uzakta
+#      piksellenme ve titremeyi (aliasing) tamamen yok eder.
+#    - Eğim (slope) ve yüksekliğe göre çim, kum, kaya ve dağ karı katmanlarını karıştırır.
 # =====================================================================
 VS_ARAZI = """#version 140
 uniform mat4 p3d_ModelViewProjectionMatrix;
@@ -906,7 +944,14 @@ def _shader(ad):
 
 
 # =====================================================================
-#  YARDIMCI GEOMETRİ BİRLEŞTİRİCİ (Tek Mesh / Minimum Draw Call)
+#  YARDIMCI GEOMETRİ BİRLEŞTİRİCİ (MeshToplayici) — GELİŞTİRİCİ: BURÇİN KARAKUŞ
+#  NASIL ÇALIŞIR?:
+#    - Yüzlerce bina, cadde, ağaç, sokak lambası ve gezegene özgü organik kayayı ayrı
+#      Entity nesneleri yapmak yerine köşe/normal/renk dizilerinde birleştirip TEK BİR
+#      GPU Mesh'i olarak gönderir (Mesh Batching -> minimum Draw Call, maksimum FPS).
+#    - kaya() metodu her gezegenin fiziksel şartına göre 6 farklı morfoloji üretir:
+#      Mars'ta rüzgâr aşındırmalı katmanlı kumtaşı, Merkür'de keskin krater bazaltı,
+#      Venüs'te yüksek basınç altında yassılaşmış lav kubbesi, Dünya'da yuvarlak granit.
 # =====================================================================
 class MeshToplayici:
     """Çok sayıda kutu, kaya, buzdağı vb. şekli tek bir GPU Mesh'inde birleştirir."""
@@ -1403,6 +1448,19 @@ class GercekciYuzey:
         self._krater_cache[key] = res
         return res
 
+    # -------------------------------------------------------------------------
+    # [GELİŞTİRİCİ: Burçin Karakuş | KATMAN: Matematiksel Arazi Jeomorfolojisi]
+    # KOD BLOĞU : _jeomorfoloji_yukseklik(x, z) ve platform_ucur(...)
+    # NASIL ÇALIŞIR?:
+    #   - Gerçek gezegenlerin hipsometrik eğrisini (geniş düz ovalar + dar dağ kuşakları)
+    #     modeller: ~320m ölçekli makro tektonik harita üretir, eşik değerin altında
+    #     kalan %70+ alanı ±1.1m hafif dalgalı geniş ova olarak tutar, yalnızca
+    #     tektonik fay hatlarında Ridged Multifractal sıradağlar ve düz tavanlı
+    #     platolar (mesa) yükseltir.
+    #   - platform_ucur() ve yuzeye_in_dene(): Uçan keşif platformunu uzay gemisi
+    #     gibi 3 eksende hareket ettirir; gaz devlerinde katı yüzey bulunmadığı için
+    #     iniş denemesini fiziksel uyarıyla engeller.
+    # -------------------------------------------------------------------------
     def _jeomorfoloji_yukseklik(self, x, z, su_havzasi=False):
         """Hipsometrik eğri + geniş düz ova maskesi + yüksek platolar + lokalize Ridged sıradağlar."""
         s = self.olcek
@@ -1642,6 +1700,19 @@ class GercekciYuzey:
         if gece_ekle:
             e.setShaderInput("gece_k", float(self.gece_k))
 
+    # -------------------------------------------------------------------------
+    # [GELİŞTİRİCİ: Burçin Karakuş | KATMAN: 1./3. Şahıs Açık Dünya Render Mekanizması]
+    # KOD BLOĞU : _chunk_olustur(...) ve _chunk_akisi_guncelle(...)
+    # NASIL ÇALIŞIR?:
+    #   - Oyuncunun bulunduğu (pcx, pcz) merkezli 7x7 = 49 parçalık (672m x 672m)
+    #     aktif pencereyi yönetir; menzil dışına çıkan uzak parçaları destroy() ile
+    #     ekran kartı belleğinden siler (VRAM sabit kalır).
+    #   - Yakın halkada LOD 0 (29x29 ızgara), orta halkada LOD 1 (15x15), uzak halkada
+    #     LOD 2 (9x9) üretir; farklı LOD'lu komşular arasında çatlak görünmemesi için
+    #     her parçanın 4 kenarına -14 metre aşağı inen etek (skirt) üçgenleri örer.
+    #   - Ani kare düşüşünü (frame spike) önlemek için kare başına en fazla butce=2
+    #     yeni parça inşa eder.
+    # -------------------------------------------------------------------------
     # ---------- 1./3. Şahıs Açık Dünya LOD Chunk Streaming + Frustum Culling ----------
     def _arazi_kur(self):
         # İlk açılışta oyuncu etrafındaki (0, 0) 7x7 chunk penceresini LOD 0/1/2 ile kur

@@ -12,6 +12,27 @@ Beş özellik:
 İsteğe bağlı olarak asistan, Claude API'ye bağlanabilir: ANTHROPIC_API_KEY ortam değişkenini
 ayarlayın ya da anahtarı program klasöründeki anthropic_anahtar.txt dosyasına yazın.
 """
+# =============================================================================
+# PROJE      : Samanyolu ve Güneş Sistemi 3B Bilgi Simülasyonu
+# MODÜL      : yapay_zeka.py — Çevrimdışı Doğal Dil İşleme (NLP), Fizik ve Senaryo Motoru
+# GELİŞTİRİCİ: Oğuzhan Öcal
+# KATMAN     : Saf Backend (Grafik motorundan %100 bağımsız İş Mantığı ve Hesaplama)
+#
+# BU DOSYA NASIL ÇALIŞIR?:
+#   1) Çevrimdışı Türkçe NLP: sade() ile Türkçe karakterleri normalize eder, Regex
+#      (Düzenli İfadeler) ve yönelme hâl ekleri ("-a/-e/-ya/-ye") çözümlemesiyle
+#      kullanıcının doğal dilde yazdığı soruları, gezegen tariflerini ve çarpışma
+#      komutlarını internet bağlantısı gerekmeden yapılandırılmış veriye çevirir.
+#   2) Bilimsel Fizik & Yaşanabilirlik: Antoine buhar basıncı denklemiyle o gezegenin
+#      basıncındaki suyun kaynama noktasını bulur; yamuk (trapez) bulanık mantık üyelik
+#      fonksiyonlarıyla mikrobiyal ve insan yaşanabilirlik yüzdesini hesaplar.
+#   3) Çarpışma & Yörünge Senaryoları: Asteroit/gezegen çarpmalarında E = 1/2*m*v²
+#      kinetik enerjisini, Megaton TNT karşılığını, kütleçekimsel bağlanma enerjisi
+#      oranını ve Pi-grubu ölçekleme yasasıyla krater çapını; yörünge değişimlerinde
+#      ise Kepler'in 3. Yasası (T ∝ a^1.5) ve ışınım denge sıcaklığını hesaplar.
+#   4) Asenkron Online Köprü: İsteğe bağlı API anahtarı girilirse HTTP isteklerini
+#      arka plan iş parçacığında (daemon Thread) çalıştırıp Queue ile arayüze iletir.
+# =============================================================================
 import json
 import math
 import os
@@ -84,6 +105,17 @@ def gaz_devi_mi(v):
     return v["ad"] in DEVLER or (v.get("doku") == "gaz" and v["yaricap_km"] >= 15000)
 
 
+# -----------------------------------------------------------------------------
+# [GELİŞTİRİCİ: Oğuzhan Öcal | KATMAN: Backend (Termodinamik ve Bulanık Mantık Analizi)]
+# KOD BLOĞU : fiziksel(v), kaynama(p_bar), su_durumu(t, p) ve analiz(v)
+# NASIL ÇALIŞIR?:
+#   - kaynama(): Antoine denklemiyle (1730.63 / (8.07131 - log10(mmHg)) - 233.426)
+#     gezegenin yüzey basıncına göre suyun gerçek kaynama sıcaklığını hesaplar;
+#     basınç suyun üçlü noktasının (0.0061 bar) altındaysa sıvı suyun var olamayacağını saptar.
+#   - analiz(): Sıcaklık, basınç, oksijen kısmi basıncı (pO2) ve yerçekimi oranını
+#     trapez() üyelik fonksiyonlarından geçirerek zehirli gaz cezasıyla birlikte
+#     insan ve mikrobiyal yaşam skorunu hesaplar.
+# -----------------------------------------------------------------------------
 # ---------------------------------------------------------------- fizik / analiz
 def fiziksel(v):
     """(kütle kg, yüzey çekimi m/s², yoğunluk g/cm³, kaçış hızı km/s)"""
@@ -490,6 +522,15 @@ def _sor_mesajlari(soru, v, gecmis):
     return msgs
 
 
+# -----------------------------------------------------------------------------
+# [GELİŞTİRİCİ: Oğuzhan Öcal | KATMAN: Backend (Asenkron Ağ İstemcisi)]
+# KOD BLOĞU : _arka_planda(kuyruk, etiket, is_), claude_sor_baslat, ai_json_coz
+# NASIL ÇALIŞIR?:
+#   - 3B simülasyonun ana FPS döngüsünün ağ yanıtı beklerken donmaması (non-blocking I/O)
+#     için HTTPS POST isteğini threading.Thread(..., daemon=True) içinde başlatır.
+#   - Yanıt geldiğinde veya internet kesildiğinde sonucu thread-safe queue.Queue içine
+#     bırakır; hata durumunda sistem kesintisiz biçimde çevrimdışı fizik motoruna düşer.
+# -----------------------------------------------------------------------------
 def _arka_planda(kuyruk, etiket, is_):
     def calis():
         try:
@@ -893,6 +934,17 @@ def gorevler(v):
 DAT = ("a", "e", "ya", "ye", "na", "ne")
 
 
+# -----------------------------------------------------------------------------
+# [GELİŞTİRİCİ: Oğuzhan Öcal | KATMAN: Backend (Türkçe Komut Çözümleyici & Çarpışma Fiziği)]
+# KOD BLOĞU : senaryo_coz(...) ve carpma_hesapla(...)
+# NASIL ÇALIŞIR?:
+#   - senaryo_coz(): Cümledeki gezegen adlarını ve Türkçe yönelme eklerini ("Mars'a",
+#     "Dünya'ya") ayrıştırarak kaynak ve hedef gezegeni, km/m cinsinden asteroit çapını,
+#     km/s çarpma hızını veya Güneş patlaması sınıfını (C/M/X) çıkarır.
+#   - carpma_hesapla(): Küresel cisim kütlesinden E = 0.5 * m * v² kinetik enerjisini,
+#     U = 3*G*M²/(5*R) gezegen bağlanma enerjisine oranını ve Holsapple-Schmidt
+#     ölçekleme denklemiyle oluşacak çarpma kraterinin kilometre çapını hesaplar.
+# -----------------------------------------------------------------------------
 def senaryo_coz(metin, adlar, secili=None):
     """Komut metnini çözer. Dönen sözlük: tip, hedef, kaynak, cap_km, hiz, sinif, faktor, au"""
     f = sade(metin)

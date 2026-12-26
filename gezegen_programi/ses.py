@@ -1,4 +1,20 @@
 """Ses üretimi: patlama sesini matematikle sentezler, dışarıdan ses dosyası gerekmez."""
+# =============================================================================
+# PROJE      : Samanyolu ve Güneş Sistemi 3B Bilgi Simülasyonu
+# MODÜL      : ses.py — Sayısal Sinyal İşleme (DSP) Tabanlı WAV Ses Sentezleyicisi
+# GELİŞTİRİCİ: Oğuzhan Öcal
+# KATMAN     : Backend (Prosedürel Ses Üretim Servisi)
+#
+# BU DOSYA NASIL ÇALIŞIR?:
+#   - Dışarıdan hiçbir hazır .mp3/.wav ses dosyasına ihtiyaç duymaz.
+#   - patlama_uret(): 22.050 Hz örnekleme hızında (sr) 3 fiziksel ses bileşenini toplar:
+#       1) Gümbürtü (Sub-bass): Frekansı 100 Hz'den 26 Hz'e üstel düşen sinüs dalgası.
+#       2) Boğuk Gürültü: Beyaz gürültünün 2 kademeli IIR Alçak Geçiren Filtreden (lp, lp2)
+#          geçirilmesiyle elde edilen gök gürültüsü dokusu.
+#       3) Çatlama (Transient): İlk milisaniyelerde sönümlenen yüksek frekanslı şok darbesi.
+#   - Sinyali math.tanh() ile yumuşak kırparak (soft-clipping) 16-bit işaretli tam sayıya
+#     ("<h" little-endian PCM) paketler ve standart WAV dosyası olarak kaydeder.
+# =============================================================================
 import math
 import os
 import random

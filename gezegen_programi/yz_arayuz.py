@@ -3,6 +3,21 @@ Hesaplar yapay_zeka.py içindedir; burası yalnızca arayüz ve görsel olay ani
 
 Yazılar taşıyorsa SATIR_GENISLIK'i düşürün, çok küçükse artırın.
 """
+# =============================================================================
+# PROJE      : Samanyolu ve Güneş Sistemi 3B Bilgi Simülasyonu
+# MODÜL      : yz_arayuz.py — 5 Sekmeli Yapay Zekâ Uzay Asistanı ve Senaryo Arayüzü
+# GELİŞTİRİCİ: Oğuzhan Öcal
+# KATMAN     : Frontend (2B Etkileşimli Sekmeli Panel + 3B Görsel Senaryo Efektleri)
+#
+# BU DOSYA NASIL ÇALIŞIR?:
+#   1) MVC Ayrımı: Hiçbir fizik veya doğal dil hesabını kendi içinde yapmaz; tüm
+#      hesaplamaları yapay_zeka.py (Backend) modülünden çağırıp kullanıcıya sunar.
+#   2) Asenkron Kuyruk Dinleme: update() döngüsünde her karede kuyruk_isle() çağrılır;
+#      arka plan thread'inden queue.Queue içine düşen yanıtları ana thread'de ekrana basar.
+#   3) 3B Senaryo Görselleştirme: Kullanıcının başlattığı asteroit çarpması, iki gezegen
+#      çarpışması, Güneş koronal kütle atımı (CME) şok dalgası ve faz koruyucu yörünge
+#      değişimi animasyonlarını 3B uzay sahnesinde gerçek zamanlı oynatır.
+# =============================================================================
 import math
 import queue
 import random

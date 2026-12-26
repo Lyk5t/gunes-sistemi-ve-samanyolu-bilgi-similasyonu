@@ -3,6 +3,22 @@
 Her uydu kendi bilimsel verileri, dokusu, yörüngesi, bilgi paneli ve gezilebilir
 3B yüzey biyomuyla bağımsız bir gök cismi olarak tanımlanır.
 """
+# =============================================================================
+# PROJE      : Samanyolu ve Güneş Sistemi 3B Bilgi Simülasyonu
+# MODÜL      : uydular.py — 29 Doğal Uydu Bilimsel Veri Kataloğu ve Üreteci
+# GELİŞTİRİCİ: Hüseyin Solak (Proje Lideri)
+# KATMAN     : Backend (Astronomik Veri Modeli Katmanı)
+#
+# BU DOSYA NASIL ÇALIŞIR?:
+#   1) UYDU_KATALOGU sözlüğünde Dünya (1), Mars (2), Jüpiter (6), Satürn (10),
+#      Uranüs (6) ve Neptün (4) olmak üzere toplam 29 büyük doğal uydunun gerçek
+#      yarıçap (km), yörünge periyodu (gün), yörünge eğikliği, ters dönüş (retrograd),
+#      yerçekimi (m/s²), sıcaklık, atmosfer gazları ve yüzey biyom tipini (regolit,
+#      lav, buz, sıvı metan) tutar.
+#   2) gezegen_uydulari() fonksiyonu ana gezegenler için katalog verisini döndürür;
+#      kullanıcının Yeni Gezegen Laboratuvarı'nda ürettiği özel gezegenler için ise
+#      gezegendeki sıcaklığa göre buzlu veya kayalık doğal uyduları prosedürel üretir.
+# =============================================================================
 
 UYDU_KATALOGU = {
     "Dünya": [
