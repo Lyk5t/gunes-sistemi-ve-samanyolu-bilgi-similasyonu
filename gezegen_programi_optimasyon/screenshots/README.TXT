@@ -1,1 +1,0 @@
-Uygulama ekran görüntüleri
