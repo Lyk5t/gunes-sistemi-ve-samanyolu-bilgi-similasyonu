@@ -1,0 +1,10 @@
+WEB SURUMU
+
+Calistirma: index.html dosyasini tarayicida acin (internet gerekmez).
+Yayinlama: bu klasordeki tum dosyalari bir web sunucusuna ya da GitHub Pages e yukleyin.
+
+index.html  sayfa yapisi
+stil.css    gorunum ve telefon uyumu
+uygulama.js 3B sahne ve kontroller
+veri.js     gezegen verileri
+three.min.js Three.js kutuphanesi (MIT lisansi)

@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Samanyolu Gezegenleri Simülasyonu</title>
+<link rel="stylesheet" href="stil.css">
+</head>
+<body>
+<canvas id="sahne" aria-label="3B Güneş Sistemi"></canvas>
+<header>
+  <img src="bozok_logo.png" alt="Bozok Üniversitesi">
+  <h1>Samanyolu Gezegenleri</h1>
+</header>
+<nav id="menu" aria-label="Gezegenler"></nav>
+<aside id="panel" aria-live="polite"></aside>
+<div id="kontrol">
+  <button id="oynat">Duraklat</button>
+  <label>Hız <input id="hiz" type="range" min="0" max="10" step="0.5" value="1"></label>
+</div>
+<script src="three.min.js"></script>
+<script src="veri.js"></script>
+<script src="uygulama.js"></script>
+</body>
+</html>
