@@ -1,0 +1,3 @@
+Programın responsive olması için 1366×768, 1920×1080, 2560×1080, 1280×1024 boyutlarında ve Windows'ta %125–150 ölçekleme ile test edilmiştir.
+Farklı ekran kartı ve ram boyutu olan en az 7 donanımda test edilmiş ve aksaklıklar tespit edilmiştir.
+Web ara yüzü oluşturuldu.
