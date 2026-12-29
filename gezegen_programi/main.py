@@ -51,6 +51,7 @@ from ursina.prefabs.input_field import InputField
 # Uygulama modülleri "kod" klasöründedir; Python'un bulabilmesi için yola eklenir.
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "kod"))
 from katman import Katman
+from donanim_testi import DonanimPaneli
 
 from yollar import ASSETS, DATA
 import astrobiyoloji
@@ -826,10 +827,30 @@ class Uygulama(Entity):
         Dugme(parent=f, text="Kuyruklu Yıldız", position=(.115, -.150), scale=(.21, .038),
               text_size=0.86, color=Color(.16, .42, .56, .95), on_click=self.kuyruklu_yildiz_gonder)
 
+        self.btn_test = Dugme(parent=f, text=self._test_etiketi(), position=(0, -.205), scale=(.45, .038),
+                              text_size=0.86, color=Color(.30, .24, .56, .95), on_click=self.donanim_testi_ac)
+        self.donanim_paneli = DonanimPaneli(self, bitince=self.donanim_testi_bitti)
+
         Dugme(parent=f, text="Uygula ve Kaydet", position=(-.115, -.265), scale=(.21, .042),
               text_size=0.88, color=Color(.14, .52, .42, .95), on_click=self.ayarlar_uygula)
         Dugme(parent=f, text="İptal", position=(.115, -.265), scale=(.21, .042),
               text_size=0.88, color=TEMA_KART, on_click=self.ayarlar_kapat)
+
+    # Açıklama: Ayarlardaki test düğmesinin yazısı (son puanla birlikte)
+    def _test_etiketi(self):
+        puan = self.ayar.get("donanim_puani")
+        return "Donanım Testi Yap" if puan is None else f"Donanım Testi (Son puan: {puan}/100)"
+
+    # Açıklama: Donanım ve responsive testini başlatır
+    def donanim_testi_ac(self):
+        self.ayarlar_kapat()
+        self.donanim_paneli.baslat()
+
+    # Açıklama: Test puanını ayarlara kaydeder
+    def donanim_testi_bitti(self, puan):
+        self.ayar["donanim_puani"] = puan
+        ayarlari_kaydet(self.ayar)
+        self.btn_test.text = self._test_etiketi()
 
     # Açıklama: Tam ekran ile pencere modu arasında geçer
     def ekran_modu_degistir(self):
@@ -1449,6 +1470,7 @@ class Uygulama(Entity):
         self.form_kapat()
         self.hakkinda_kapat()
         self.ayar_menu.enabled = True
+        self.sag_panel_grup.enabled = False      # yazıları ayar penceresinin üstüne taşmasın
         Kaydirici.gorunur = True
         self.sl_genel_yazi.ata(self.ayar["genel_yazi"])
         self.sl_menu_yazi.ata(self.ust_menu_yazi_olcegi)
@@ -1458,10 +1480,14 @@ class Uygulama(Entity):
 
     # Açıklama: Ayarlar panelini kapatır
     def ayarlar_kapat(self):
+        if not self.ayar_menu.enabled:
+            return
         genel_yazi_olcegi_uygula(self.ayar["genel_yazi"])
         self.ayar_menu.enabled = False
         Kaydirici.gorunur = False
         Kaydirici.aktif = None
+        if not self.yuzey_modu and not self.gecis_aktif and not self.form.enabled:
+            self.sag_panel_grup.enabled = self.panel_acik
 
     # Açıklama: Seçilen ayarları hemen uygular
     def ayarlar_uygula(self):
@@ -1477,6 +1503,8 @@ class Uygulama(Entity):
         self.ayar_menu.enabled = False
         Kaydirici.gorunur = False
         Kaydirici.aktif = None
+        if not self.yuzey_modu and not self.gecis_aktif and not self.form.enabled:
+            self.sag_panel_grup.enabled = self.panel_acik
 
     # Açıklama: Hakkında ekranını açar
     def hakkinda_ac(self):
