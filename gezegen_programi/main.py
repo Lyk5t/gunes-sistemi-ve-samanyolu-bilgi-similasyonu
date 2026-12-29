@@ -50,6 +50,7 @@ from ursina.prefabs.input_field import InputField
 
 # Uygulama modülleri "kod" klasöründedir; Python'un bulabilmesi için yola eklenir.
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "kod"))
+from katman import Katman
 
 from yollar import ASSETS, DATA
 import astrobiyoloji
@@ -2257,9 +2258,20 @@ class Uygulama(Entity):
 
     # Açıklama: Klavye ve fare tuşlarını yorumlar
     def input(self, key):
+    # Persormans için Eklenen Ufak bir Kod Parcası    
+        if key in ("j", "control+j") and self.ctrl_basili():
+            if not hasattr(self, "katman"):
+                self.katman = Katman()
+            self.katman.degistir()
+            return
+        if hasattr(self, "katman") and self.katman.enabled:
+            if key == "escape":
+                self.katman.kapat()
+            return
         if key == "f11":
             self.ekran_modu_degistir()
             return
+        # Burada da bitiyor
         # Atmosfere iniş animasyonu sırasında hiçbir kamera girdisi alma
         if self.gecis_aktif:
             if key == "escape":
